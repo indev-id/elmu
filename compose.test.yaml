@@ -1,0 +1,78 @@
+# Throwaway servers for the live tests: docker compose -f compose.test.yaml run --rm test
+name: elmu-test
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: test }
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck: { test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres], interval: 2s, retries: 30 }
+  mysql:
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: test }
+    tmpfs: [/var/lib/mysql]
+    healthcheck: { test: [CMD, mysqladmin, ping, -h, 127.0.0.1, -ptest], interval: 3s, retries: 40 }
+  mariadb:
+    image: mariadb:11
+    environment: { MARIADB_ROOT_PASSWORD: test }
+    tmpfs: [/var/lib/mysql]
+    healthcheck: { test: [CMD, healthcheck.sh, --connect, --innodb_initialized], interval: 3s, retries: 40 }
+  mongo:
+    image: mongo:8
+    environment: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: test }
+    tmpfs: [/data/db]
+    healthcheck: { test: [CMD, mongosh, --quiet, --eval, "db.adminCommand('ping')"], interval: 3s, retries: 40 }
+  minio:
+    image: minio/minio
+    command: server /data
+    environment: { MINIO_ROOT_USER: minio, MINIO_ROOT_PASSWORD: minio-secret }
+    tmpfs: [/data]
+    healthcheck: { test: [CMD, mc, ready, local], interval: 2s, retries: 30 }
+  # A bucket of sample files, and a login that may only read.
+  minio-files:
+    image: minio/minio
+    depends_on: { minio: { condition: service_healthy } }
+    volumes: ["./src/sources/testdata:/fixtures:ro"]
+    entrypoint: [sh, -c]
+    command:
+      - |
+        set -e
+        mc alias set m http://minio:9000 minio minio-secret
+        mc mb --ignore-existing m/shop
+        printf 'id,email,joined,big,note,hidden\n1,real@x.example,2026-01-02,9007199254740993,"it'"'"'s ""ok""",top-secret\n2,,,,,top-secret\n' | mc pipe m/shop/people.csv
+        printf 'a\ntop-secret\n' | mc pipe m/shop/secrets.csv
+        printf 'Order ID,Total (EUR)\n1,10.5\n2,3\n' | mc pipe "m/shop/sales/2024/q1 orders.csv"
+        printf '{"kind":"view","n":1}\n{"kind":"buy","n":2,"extra":{"x":1}}\n' | mc pipe m/shop/events.jsonl
+        printf 'PK' | mc pipe m/shop/archive.zip
+        printf 'PAR1' | mc pipe m/shop/broken.parquet
+        mc cp /fixtures/lake-2024.parquet 'm/shop/lake/year=2024/part-0.parquet'
+        mc cp /fixtures/lake-2025.parquet 'm/shop/lake/year=2025/part-0.parquet'
+        printf 'day,visits\n2026-01-01,5\n' | mc pipe m/shop/logs/day_01.csv
+        printf 'day,visits\n2026-01-02,7\n' | mc pipe m/shop/logs/day_02.csv
+        for d in 03 04 05 06 07 08 09 10; do printf 'day,visits\n2026-01-%s,1\n' $$d | mc pipe m/shop/logs/day_$$d.csv; done
+        printf '# Returns\n\nRefunds within 30 days.\n' | mc pipe m/shop/docs/returns.md
+        printf 'id\n1\n' | mc pipe m/shop/backups/old.csv
+        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListBucket","s3:GetObject"],"Resource":["arn:aws:s3:::shop","arn:aws:s3:::shop/*"]}]}' > /tmp/read.json
+        mc admin policy create m elmu-read /tmp/read.json
+        mc admin user add m reader reader-pw
+        mc admin policy attach m elmu-read --user reader
+  test:
+    image: rust:1
+    working_dir: /app
+    command: cargo test
+    environment:
+      ELMU_TEST_POSTGRES: postgres
+      ELMU_TEST_MYSQL: mysql
+      ELMU_TEST_MARIADB: mariadb
+      ELMU_TEST_MONGO: mongo
+      ELMU_TEST_FILES: minio
+      CARGO_TARGET_DIR: /target
+    volumes: [".:/app", "cargo:/usr/local/cargo/registry", "target:/target"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      mariadb: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+      minio-files: { condition: service_completed_successfully }
+volumes:
+  cargo: { name: elmu-dev-cargo }
+  target: { name: elmu-dev-target }

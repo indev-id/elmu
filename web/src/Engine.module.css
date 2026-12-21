@@ -1,0 +1,29 @@
+/* The AI engine page. Class names here are local to these files; shared ones are written :global(). */
+.narrow { max-width: 600px; }
+.adding { display: flex; flex-direction: column; gap: 14px; }
+.effort { display: flex; align-items: center; gap: 8px; }
+.hintline { font-size: 12.5px; }
+
+/* Rules for the AI and web search. */
+.scope { background: light-dark(#e6f2ff, #1b2d44); color: light-dark(#1d5fa8, #8cc4ff); }
+.never { background: var(--bad); color: var(--bad-ink); }
+.answer { background: light-dark(#eef0ff, #22264a); color: light-dark(#3b45b5, #aab2ff); }
+.kindpick { width: auto; min-height: 30px; padding: 0 28px 0 8px; border: 0; background-color: transparent; color: var(--ink); font-size: 14px; font-weight: 600; cursor: pointer; }
+.kindpick:hover { background-color: var(--soft); }
+.starters { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: 16px; border: 1.5px dashed var(--edge); }
+.starters b, .starters small { display: block; }
+.starters small { color: var(--muted); }
+.starterlist { display: flex; flex-wrap: wrap; gap: 8px; }
+.starterlist button { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 0; border-radius: 999px; background: var(--soft); color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: background-color .16s; }
+.starterlist button:hover { background: var(--tint); }
+.starterlist svg { flex: none; color: var(--violet); }
+.webbox { display: flex; flex-direction: column; gap: 18px; padding: 16px; border-radius: 16px; box-shadow: inset 0 0 0 1.5px var(--line); }
+.webbox fieldset { min-width: 0; margin: 0; padding: 0; border: 0; gap: 8px; }
+.webbox legend { padding: 0; margin-bottom: 8px; font-size: 13.5px; font-weight: 600; }
+.webbox :global(.pick):disabled { opacity: .55; cursor: not-allowed; }
+.webbox :global(.pick) small { font-size: 12.5px; }
+.webbox :global(.tabs) { align-self: flex-start; }
+.hintline { display: flex; gap: 7px; align-items: flex-start; }
+.hintline svg { flex: none; margin-top: 3px; }
+.webbox > :global(.field) { flex: none; }
+.top { align-items: flex-start; }

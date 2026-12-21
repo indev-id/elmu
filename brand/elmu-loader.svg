@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Loading" width="96" height="96" viewBox="0 0 64 64" fill="none" stroke-width="7.5">
+<style>.still{display:none}@media (prefers-reduced-motion:reduce){.move{display:none}.still{display:inline}}</style>
+<path d="M6 50H58" stroke="#180161"/>
+<g class="move"><path d="M6 27C23 27 38 23 50 11" stroke="#FB773C"><animate attributeName="d" dur="1.6s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.12;.45;.72;1" keySplines="0 0 1 1;.5 0 .2 1;0 0 1 1;.5 0 .2 1" values="M6 38C23 38 38 38 50 38;M6 38C23 38 38 38 50 38;M6 27C23 27 38 23 50 11;M6 27C23 27 38 23 50 11;M6 38C23 38 38 38 50 38"/></path><path d="M6 38.5C26 38.5 43 36.5 58 29.5" stroke="#EB3678"><animate attributeName="d" dur="1.6s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.06;.36;.78;1" keySplines="0 0 1 1;.5 0 .2 1;0 0 1 1;.5 0 .2 1" values="M6 44C26 44 43 44 58 44;M6 44C26 44 43 44 58 44;M6 38.5C26 38.5 43 36.5 58 29.5;M6 38.5C26 38.5 43 36.5 58 29.5;M6 44C26 44 43 44 58 44"/></path></g>
+<g class="still"><path d="M6 27C23 27 38 23 50 11" stroke="#FB773C"/><path d="M6 38.5C26 38.5 43 36.5 58 29.5" stroke="#EB3678"/></g>
+</svg>

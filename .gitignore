@@ -1,0 +1,17 @@
+/target
+/web/node_modules
+/web/dist
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+/data
+.DS_Store
+# Planning and build notes stay out of the public repo
+/docs/internal
+/notes
+PRD*
+*.prd.md
+CLAUDE.md
+.claude

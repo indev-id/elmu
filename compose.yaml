@@ -1,0 +1,123 @@
+name: elmu
+
+services:
+  # Creates a random database password on first start. Nobody has to choose or copy one.
+  init:
+    image: elmu:local
+    build: .
+    command: init
+    environment:
+      ELMU_DATABASE_PASSWORD_FILE: /secrets/db
+    volumes: ["secrets:/secrets"]
+    network_mode: none
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: elmu
+      POSTGRES_DB: elmu
+      POSTGRES_PASSWORD_FILE: /secrets/db
+    volumes: ["db:/var/lib/postgresql/data", "secrets:/secrets:ro"]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "elmu"]
+      interval: 3s
+      retries: 30
+    depends_on:
+      init: { condition: service_completed_successfully }
+
+  elmu:
+    image: elmu:local
+    restart: unless-stopped
+    # Time for running answers to finish before a restart.
+    stop_grace_period: 75s
+    ports: ["${ELMU_BIND:-127.0.0.1}:${ELMU_PORT:-3568}:3568"]
+    environment:
+      ELMU_DATABASE_URL: postgres://elmu@db/elmu
+      ELMU_DATABASE_PASSWORD_FILE: /secrets/db
+      ELMU_PUBLIC_URL: ${ELMU_PUBLIC_URL:-http://localhost:${ELMU_PORT:-3568}}
+      ELMU_SECRET_KEY: ${ELMU_SECRET_KEY:-}
+    volumes: ["data:/data", "secrets:/secrets:ro"]
+    networks: [internal, default]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  # Optional: a made-up shop in its own Postgres, to try a real connection.
+  # Starts only with: docker compose --profile demo up -d
+  demo-db:
+    image: postgres:17-alpine
+    profiles: [demo]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shop_owner
+      POSTGRES_DB: shop
+      POSTGRES_PASSWORD: ${DEMO_OWNER_PASSWORD:-owner-for-the-demo-only}
+      DEMO_READER_PASSWORD: ${DEMO_READER_PASSWORD:-try-elmu-demo}
+    volumes: ["./demo/postgres:/docker-entrypoint-initdb.d:ro", "demo-db:/var/lib/postgresql/data"]
+    ports: ["127.0.0.1:${DEMO_PORT:-5433}:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "shop_owner", "-d", "shop"]
+      interval: 3s
+      retries: 30
+
+  # Optional: the same shop's app data in MongoDB. Starts with the demo profile too.
+  demo-mongo:
+    image: mongo:8
+    profiles: [demo]
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: shop_owner
+      MONGO_INITDB_ROOT_PASSWORD: ${DEMO_OWNER_PASSWORD:-owner-for-the-demo-only}
+      DEMO_READER_PASSWORD: ${DEMO_READER_PASSWORD:-try-elmu-demo}
+    volumes: ["./demo/mongo:/docker-entrypoint-initdb.d:ro", "demo-mongo:/data/db"]
+    ports: ["127.0.0.1:${DEMO_MONGO_PORT:-27018}:27017"]
+
+  # Optional: the shop's exported files in S3-compatible storage. Starts with the demo profile too.
+  demo-files:
+    image: minio/minio
+    profiles: [demo]
+    restart: unless-stopped
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: shop_owner
+      MINIO_ROOT_PASSWORD: ${DEMO_OWNER_PASSWORD:-owner-for-the-demo-only}
+    volumes: ["demo-files:/data"]
+    ports: ["127.0.0.1:${DEMO_FILES_PORT:-9002}:9000"]
+    healthcheck: { test: [CMD, mc, ready, local], interval: 3s, retries: 30 }
+  # Fills the bucket and makes a key that may only read it, then stops.
+  demo-files-setup:
+    image: minio/minio
+    profiles: [demo]
+    depends_on: { demo-files: { condition: service_healthy } }
+    environment:
+      OWNER: ${DEMO_OWNER_PASSWORD:-owner-for-the-demo-only}
+      READER: ${DEMO_READER_PASSWORD:-try-elmu-demo}
+    volumes: ["./demo/files/bucket:/bucket:ro"]
+    entrypoint: [sh, -c]
+    command:
+      - |
+        set -e
+        mc alias set m http://demo-files:9000 shop_owner "$$OWNER" >/dev/null
+        mc mb --ignore-existing m/trailhead-exports
+        mc mirror --overwrite /bucket m/trailhead-exports
+        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::trailhead-exports"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::trailhead-exports/*"]}]}' > /tmp/read.json
+        mc admin policy create m elmu-read /tmp/read.json
+        mc admin user add m elmu-reader "$$READER"
+        mc admin policy attach m elmu-read --user elmu-reader || true
+
+networks:
+  # Elmu's own database has no way in or out except through Elmu.
+  internal: { internal: true }
+
+volumes:
+  db:
+  data:
+  secrets:
+  demo-db:
+  demo-mongo:
+  demo-files:

@@ -1,0 +1,44 @@
+# Measures Elmu's file sources on a large bucket: see bench/run.sh. Nothing here touches a running Elmu.
+services:
+  store:
+    image: minio/minio
+    command: server /data
+    environment: { MINIO_ROOT_USER: bench, MINIO_ROOT_PASSWORD: bench-secret }
+    volumes: ["store:/data"]
+    healthcheck: { test: [CMD, mc, ready, local], interval: 2s, retries: 30 }
+  gen:
+    image: python:3.12-slim
+    entrypoint: [sh, -c]
+    command: ["pip install -q duckdb==1.4.3 && python /bench/gen.py /data/$$STEP $$STEP"]
+    environment: { STEP: first, BENCH_DAYS: "${BENCH_DAYS:-365}", BENCH_ROWS: "${BENCH_ROWS:-200000}" }
+    volumes: ["./:/bench:ro", "data:/data"]
+  fill:
+    image: minio/minio
+    depends_on: { store: { condition: service_healthy } }
+    entrypoint: [sh, -c]
+    environment: { STEP: first }
+    command:
+      - |
+        set -e
+        mc alias set m http://store:9000 bench bench-secret >/dev/null
+        mc mb --ignore-existing m/bench >/dev/null
+        mc mirror --overwrite --quiet /data/$$STEP m/bench >/dev/null
+        printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListBucket","s3:GetObject"],"Resource":["arn:aws:s3:::bench","arn:aws:s3:::bench/*"]}]}' > /tmp/read.json
+        mc admin policy create m bench-read /tmp/read.json >/dev/null 2>&1 || true
+        mc admin user add m reader reader-pw-bench >/dev/null
+        mc admin policy attach m bench-read --user reader >/dev/null 2>&1 || true
+        mc du m/bench
+    volumes: ["data:/data:ro"]
+  test:
+    image: rust:1
+    working_dir: /app
+    entrypoint: [cargo, test, --release, --bin, elmu, big_bucket, --, --ignored, --nocapture]
+    environment: { ELMU_BENCH_FILES: store, ELMU_BENCH_PHASE: first, CARGO_TARGET_DIR: /target, NUM_JOBS: "3", CARGO_BUILD_JOBS: "3" }
+    volumes: ["..:/app", "cargo:/usr/local/cargo/registry", "target:/target", "copy:/bench-copy"]
+    depends_on: { store: { condition: service_healthy } }
+volumes:
+  store: { name: elmu-bench-store }
+  data: { name: elmu-bench-data }
+  copy: { name: elmu-bench-copy }
+  cargo: { name: elmu-dev-cargo, external: true }
+  target: { name: elmu-dev-target, external: true }

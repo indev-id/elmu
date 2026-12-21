@@ -1,0 +1,41 @@
+/* The Developers page and the page an AI app sends people to. Class names here are local to those pages. */
+.soonword { margin-left: 2px; padding: 1px 6px; border-radius: 6px; background: var(--tint); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; }
+.devhero { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 22px 22px 18px; border-radius: 20px; overflow: hidden;
+  background: radial-gradient(120% 140% at 100% 0%, light-dark(rgb(255 122 89 / .12), rgb(255 122 89 / .1)), transparent 55%), radial-gradient(120% 140% at 0% 100%, light-dark(rgb(124 77 255 / .12), rgb(124 77 255 / .14)), transparent 60%), var(--soft); }
+.devhero h2 { font-size: 19px; letter-spacing: -.01em; text-wrap: balance; } .devhero :global(.muted) { max-width: 62ch; margin: 0; line-height: 1.55; }
+.devflow { display: flex; align-items: center; gap: 8px; } .devline { width: 34px; height: 2px; border-radius: 2px; background: repeating-linear-gradient(90deg, var(--edge) 0 5px, transparent 5px 9px); }
+.devflow :global(.logo) { background: var(--bg); } .elmumark img, .elmumark svg { width: 22px; height: 22px; }
+.urlbox { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 13px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
+.urlbox code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13.5px; }
+.devsection { display: flex; flex-direction: column; gap: 14px; padding-top: 22px; border-top: 1px solid var(--line); } .devsection h3 { font-size: 15px; } .devsection > div > :global(.muted) { margin: 3px 0 0; font-size: 13px; }
+.subhead { margin: 4px 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.clientpick { display: flex; flex-wrap: wrap; gap: 6px; }
+.clientpick button { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 13px 0 6px; border: 0; border-radius: 11px; background: var(--soft); color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color .16s, color .16s, box-shadow .16s; }
+.clientpick button:hover { background: var(--tint); color: var(--ink); } .clientpick button[aria-selected='true'] { background: var(--tint); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--s1); }
+.clientpick :global(.logo) { width: 26px; height: 26px; border-radius: 8px; } .clientpick :global(.logo) svg { width: 15px; height: 15px; }
+.appsteps { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 16px; background: var(--soft); }
+.appsteps li { display: flex; gap: 12px; padding: 10px 10px; font-size: 13.5px; line-height: 1.55; } .appsteps li > div { flex: 1; min-width: 0; padding-top: 2px; } .appsteps .snippet { margin-top: 8px; }
+.stepno { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; font-weight: 600; color: var(--violet); }
+.snippet { display: flex; align-items: flex-start; gap: 6px; padding: 4px 4px 4px 12px; border-radius: 11px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.snippet pre { flex: 1; min-width: 0; margin: 0; padding: 7px 0; background: none; border-radius: 0; overflow-x: auto; font-size: 12.5px; line-height: 1.5; } .snippet code { white-space: pre; }
+.appconns { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 16px; background: var(--soft); }
+.appconn { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 10px; border-radius: 12px; transition: background-color .16s; } .appconn:hover { background: var(--float); }
+.conninfo { min-width: 0; display: flex; flex-direction: column; gap: 2px; } .conninfo b { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; } .conninfo small { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hostword { padding: 1px 7px; border-radius: 6px; background: var(--tint); color: var(--muted); font-size: 11px !important; font-weight: 500; }
+.appconn :global(.srcstack) { flex: none; max-width: 190px; font-size: 13px; } .appconn :global(.srcstack) :global(.logo) { box-shadow: 0 0 0 2px var(--soft); }
+.connacts { flex: none; gap: 4px; }
+.applogo:global(.swatch) { background: linear-gradient(135deg, var(--s1), var(--s2)); }
+.emptybox { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-radius: 16px; background: var(--soft); color: var(--muted); font-size: 13.5px; } .emptybox p { margin: 0; } .emptybox b { color: var(--ink); } .emptybox svg { flex: none; color: var(--violet); }
+.promises { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.promises li { display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: 14px; background: var(--soft); font-size: 13px; color: var(--muted); line-height: 1.45; } .promises svg { color: var(--violet); margin-bottom: 4px; } .promises b { color: var(--ink); font-size: 13.5px; }
+.setrow { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 14px; background: var(--soft); } .setrow :global(.grow) { min-width: 0; display: flex; flex-direction: column; gap: 3px; } .setrow b { font-size: 14px; font-weight: 600; } .setrow small { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.srccheck { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; cursor: pointer; }
+@media (max-width: 720px) {
+  .appconn { flex-wrap: wrap; } .appconn :global(.srcstack) { order: 3; margin-left: 46px; } .connacts { order: 4; margin-left: auto; }
+}
+.authpane { gap: 18px; } .authpane h1 { text-wrap: balance; }
+.grants { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--soft); font-size: 13.5px; }
+.grants li { display: flex; align-items: flex-start; gap: 9px; line-height: 1.45; } .grants svg { flex: none; margin-top: 2px; color: var(--good-ink); } .grants li:global(.no) { color: var(--muted); } .grants li:global(.no) svg { color: var(--muted); }
+.authpane :global(.srcpick) ul { max-height: 300px; overflow-y: auto; }
+.authbtns { gap: 8px; } .authbtns :global(.btn) { min-width: 120px; }
+.connectside { gap: 14px; } .connectside .devflow { margin-bottom: 4px; }

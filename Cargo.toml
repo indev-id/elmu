@@ -1,0 +1,55 @@
+[package]
+name = "elmu"
+version = "0.1.0"
+edition = "2024"
+description = "Ask your data. Self-hosted, read-only AI assistant."
+repository = "https://github.com/indev-id/elmu"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+# Replaces malloc for the whole program, DuckDB included: DuckDB's own builds use jemalloc, and without it
+# reading many files is several times slower.
+tikv-jemallocator = { version = "0.6", features = ["unprefixed_malloc_on_supported_platforms"] }
+argon2 = { version = "0.5", features = ["std"] }
+axum = "0.8"
+base64 = "0.22"
+calamine = { version = "0.40.0", features = ["dates"] }
+# The engine for data files: built into Elmu, with Parquet support and nothing fetched at run time.
+duckdb = { version = "1.20001.0", features = ["bundled", "parquet"] }
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+csv = "1"
+futures-util = "0.3"
+hmac = "0.12"
+mongodb = "3"
+pdf-extract = "0.12.1"
+quick-xml = "0.42"
+rand = "0.9"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlparser = { version = "0.59", features = ["visitor"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "mysql", "macros", "derive", "migrate", "uuid", "chrono", "json", "sqlite"] }
+subtle = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync"] }
+tower-http = { version = "0.6", features = ["set-header", "compression-gzip", "limit", "cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# Test builds keep line numbers for Elmu's own code only: DuckDB's full debug information made linking
+# them need more memory than a small Docker VM has.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+strip = true

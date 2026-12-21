@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Trailhead help centre</title></head>
+<body>
+  <h1>Trailhead help centre</h1>
+  <p>A stand-in for a customer's own website, on another address, that adds Elmu's chat.</p>
+  <script>
+    // The widget key and an optional visitor token come from this page's address, so the tests can pick them.
+    const p = new URLSearchParams(location.search)
+    const s = document.createElement('script')
+    s.src = 'http://elmu:3568/embed.js'
+    s.dataset.key = p.get('key') || ''
+    if (p.get('identity')) s.dataset.identity = p.get('identity')
+    document.body.appendChild(s)
+  </script>
+</body>
+</html>

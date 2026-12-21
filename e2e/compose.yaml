@@ -1,0 +1,56 @@
+# Browser tests of the core flows, against a throwaway Elmu with a stand-in AI and the demo shop.
+#   docker compose -f e2e/compose.yaml run --rm --build tests
+#   docker compose -f e2e/compose.yaml down -v
+# Nothing here touches a real Elmu, and no real AI is called.
+name: elmu-e2e
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: elmu, POSTGRES_DB: elmu, POSTGRES_PASSWORD: e2e-only }
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck: { test: [CMD, pg_isready, -h, 127.0.0.1, -U, elmu], interval: 2s, retries: 30 }
+
+  shop:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: shop_owner, POSTGRES_DB: shop, POSTGRES_PASSWORD: e2e-only, DEMO_READER_PASSWORD: try-elmu-demo }
+    volumes: ["../demo/postgres:/docker-entrypoint-initdb.d:ro"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck: { test: [CMD, pg_isready, -h, 127.0.0.1, -U, shop_owner, -d, shop], interval: 2s, retries: 30 }
+
+  ai:
+    image: python:3-alpine
+    command: [python, -u, /standin-ai.py]
+    volumes: ["./standin-ai.py:/standin-ai.py:ro"]
+
+  # Another company's website that embeds the chat. Two names, one allowed and one not.
+  site:
+    image: python:3-alpine
+    command: [python, -m, http.server, "8080", -d, /site]
+    volumes: ["./site:/site:ro"]
+    networks: { default: { aliases: [shop.test, other.test] } }
+
+  elmu:
+    image: elmu:e2e
+    build: ..
+    environment:
+      ELMU_DATABASE_URL: postgres://elmu:e2e-only@db/elmu
+      ELMU_PUBLIC_URL: http://elmu:3568
+      ELMU_SETUP_CODE: e2e-setup-code-0123456789
+    tmpfs: ["/data:uid=10001,gid=10001"]
+    depends_on:
+      db: { condition: service_healthy }
+      shop: { condition: service_healthy }
+      ai: { condition: service_started }
+      site: { condition: service_started }
+
+  tests:
+    image: mcr.microsoft.com/playwright:v1.66.0-noble
+    working_dir: /e2e
+    command: [sh, -c, "npm ci --no-audit --no-fund --silent && npx playwright test"]
+    environment: { ELMU_URL: http://elmu:3568, CI: "1", LOOKS: "${LOOKS:-}" }
+    volumes: [".:/e2e", "e2e-modules:/e2e/node_modules"]
+    depends_on:
+      elmu: { condition: service_healthy }
+
+volumes:
+  e2e-modules:

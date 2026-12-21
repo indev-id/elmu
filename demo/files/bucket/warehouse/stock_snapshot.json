@@ -1,0 +1,198 @@
+[
+ {
+  "sku": "TN-RIDGE2",
+  "location": "DEN-1",
+  "on_hand": 32,
+  "reserved": 0,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "TN-RIDGE2",
+  "location": "PDX-2",
+  "on_hand": 38,
+  "reserved": 18,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "TN-RIDGE4",
+  "location": "DEN-1",
+  "on_hand": 231,
+  "reserved": 14,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "TN-RIDGE4",
+  "location": "PDX-2",
+  "on_hand": 206,
+  "reserved": 20,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "TN-SOLO",
+  "location": "DEN-1",
+  "on_hand": 37,
+  "reserved": 19,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "TN-SOLO",
+  "location": "PDX-2",
+  "on_hand": 211,
+  "reserved": 19,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "BP-DAY22",
+  "location": "DEN-1",
+  "on_hand": 121,
+  "reserved": 11,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "BP-DAY22",
+  "location": "PDX-2",
+  "on_hand": 39,
+  "reserved": 17,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "BP-TREK55",
+  "location": "DEN-1",
+  "on_hand": 140,
+  "reserved": 4,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "BP-TREK55",
+  "location": "PDX-2",
+  "on_hand": 5,
+  "reserved": 0,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "BP-TREK70",
+  "location": "DEN-1",
+  "on_hand": 204,
+  "reserved": 20,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "BP-TREK70",
+  "location": "PDX-2",
+  "on_hand": 26,
+  "reserved": 16,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "BP-HYD12",
+  "location": "DEN-1",
+  "on_hand": 191,
+  "reserved": 4,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "BP-HYD12",
+  "location": "PDX-2",
+  "on_hand": 111,
+  "reserved": 6,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "SB-ALP20",
+  "location": "DEN-1",
+  "on_hand": 211,
+  "reserved": 6,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "SB-ALP20",
+  "location": "PDX-2",
+  "on_hand": 7,
+  "reserved": 8,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "FW-HIKE-M",
+  "location": "DEN-1",
+  "on_hand": 54,
+  "reserved": 9,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "FW-HIKE-M",
+  "location": "PDX-2",
+  "on_hand": 128,
+  "reserved": 7,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "FW-HIKE-W",
+  "location": "DEN-1",
+  "on_hand": 195,
+  "reserved": 18,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "FW-HIKE-W",
+  "location": "PDX-2",
+  "on_hand": 83,
+  "reserved": 8,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "JK-RAIN-M",
+  "location": "DEN-1",
+  "on_hand": 139,
+  "reserved": 13,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "JK-RAIN-M",
+  "location": "PDX-2",
+  "on_hand": 213,
+  "reserved": 4,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "JK-RAIN-W",
+  "location": "DEN-1",
+  "on_hand": 15,
+  "reserved": 11,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "JK-RAIN-W",
+  "location": "PDX-2",
+  "on_hand": 229,
+  "reserved": 14,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "CK-STOVE",
+  "location": "DEN-1",
+  "on_hand": 169,
+  "reserved": 18,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "CK-STOVE",
+  "location": "PDX-2",
+  "on_hand": 208,
+  "reserved": 16,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "LT-HEAD400",
+  "location": "DEN-1",
+  "on_hand": 107,
+  "reserved": 16,
+  "counted_at": "2026-12-01"
+ },
+ {
+  "sku": "LT-HEAD400",
+  "location": "PDX-2",
+  "on_hand": 33,
+  "reserved": 17,
+  "counted_at": "2026-12-01"
+ }
+]

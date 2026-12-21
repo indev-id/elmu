@@ -1,0 +1,11 @@
+target
+web/node_modules
+web/dist
+.git
+.env*
+data
+notes
+docs
+demo
+e2e
+bench

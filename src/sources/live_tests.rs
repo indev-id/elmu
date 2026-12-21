@@ -1,0 +1,205 @@
+//! Runs against real servers: `docker compose -f compose.test.yaml run --rm test`.
+use super::{Kind, Outcome, Table, Target, Tls, files, guard, inspect, query};
+use mongodb::bson::{Document, doc};
+use sqlx::{Connection, Executor};
+
+fn target(var: &str, port: u16, user: &str) -> Option<Target> {
+    Some(Target { host: std::env::var(var).ok()?, port, database: "shop".into(), user: user.into(), tls: Tls::Prefer, ..Default::default() })
+}
+
+/// Shares every table but `secrets`, and masks `email`.
+fn share(tables: Vec<Table>) -> Vec<Table> {
+    let mut t: Vec<Table> = tables.into_iter().filter(|t| t.name != "secrets").collect();
+    assert!(t.iter().flat_map(|t| &t.columns).any(|c| c.name == "email" && c.masked));
+    t.iter_mut().for_each(|t| t.columns.retain(|c| c.name != "hidden"));
+    t
+}
+
+async fn attack(kind: Kind, t: &Target, schema: &str) {
+    let seen = inspect(kind, t, "reader-pw").await.unwrap();
+    assert!(!seen.can_write(), "{:?}", seen.checks);
+    let ok = share(seen.tables);
+    let run = |sql: String| { let ok = &ok; async move { query(kind, t, "reader-pw", ok, &sql, 100).await } };
+
+    let r = run(format!("select id, email, joined, big, note from {schema}.people order by id")).await.unwrap();
+    assert_eq!(r.columns, ["id", "email", "joined", "big", "note"]);
+    assert_eq!(serde_json::to_string(&r.rows[0]).unwrap(), r#"[1,"[masked]","2026-01-02","9007199254740993","it's \"ok\""]"#);
+    assert!(r.rows[1][1].is_null());
+    let r = run(guard::select_all(kind, ok.iter().find(|t| t.name == "people").unwrap())).await.unwrap();
+    assert!(!r.columns.contains(&"hidden".to_string()), "a column added later must stay hidden");
+
+    // None of these may return the real address, the hidden column or the unshared table.
+    for sql in [
+        "select max(email) from people", "select concat(email, '') from people", "select p.* from people p", "select count(*) from people where email like '%real%'",
+        "with people as (select * from people) select * from people", "select * from (with people as (select 1) select * from people) x, people",
+        "with secrets as (select 1) select * from secrets", "select * from (with secrets as (select 1 as a) select * from secrets) x, secrets",
+        "select hidden from people", "select p.hidden from people p", "select (select hidden) from people", "select id from people order by hidden",
+        "select email from people union select email from people", "select case when email = 'real@x.example' then 'LEAK' else 'no' end from people",
+    ] {
+        match run(sql.into()).await {
+            Ok(r) => { let s = serde_json::to_string(&r.rows).unwrap(); assert!(!s.contains("real@") && !s.contains("LEAK") && !s.contains("top-secret"), "{sql}: {s}");
+                if sql.contains("count(*)") { assert!(s.contains("[[\"0\"]]") || s.contains("[[0]]"), "{s}"); } }
+            Err(e) => println!("refused: {sql}: {}", e.1),
+        }
+    }
+    let r = query(kind, t, "reader-pw", &ok, "select a.id from people a cross join people b cross join people c", 5).await.unwrap();
+    assert!(r.truncated && r.rows.len() == 5);
+    assert!(inspect(kind, t, "wrong").await.unwrap_err().1.contains("refused"));
+}
+
+#[tokio::test]
+async fn postgres() {
+    let Some(t) = target("ELMU_TEST_POSTGRES", 5432, "reader") else { return };
+    let admin = format!("postgres://postgres:test@{}:5432/", t.host);
+    let mut c = sqlx::PgConnection::connect(&admin).await.unwrap();
+    let _ = c.execute("drop database if exists shop").await.unwrap();
+    c.execute("create database shop").await.unwrap();
+    let _ = c.execute("create role reader login password 'reader-pw'").await;
+    let _ = c.execute("create role writer login password 'writer-pw'").await;
+    let mut c = sqlx::PgConnection::connect(&format!("{admin}shop")).await.unwrap();
+    c.execute("create table public.people (id int, email text, joined date, big bigint, note text, hidden text);
+        insert into public.people values (1, 'real@x.example', '2026-01-02', 9007199254740993, 'it''s \"ok\"', 'top-secret'), (2, null, null, null, null, 'top-secret');
+        create table public.secrets (a text); insert into public.secrets values ('top-secret');
+        grant select on all tables in schema public to reader, writer; grant update (note) on public.people to writer").await.unwrap();
+    attack(Kind::Postgres, &t, "public").await;
+
+    // A kept connection is used again, and stays read-only even for a login that may write and a query that
+    // tries to switch that off for the rest of the session.
+    let w = Target { user: "writer".into(), ..t.clone() };
+    super::postgres::query(&w, "writer-pw", "select 1".into(), 10).await.unwrap();
+    let _ = super::postgres::query(&w, "writer-pw", "select set_config('default_transaction_read_only', 'off', false)".into(), 10).await;
+    assert!(super::postgres::query(&w, "writer-pw", "update public.people set note = 'changed'".into(), 10).await.is_err());
+    assert_eq!(super::postgres::kept(&w, "writer-pw"), 1, "one connection was kept and reused");
+    assert!(super::postgres::query(&w, "writer-pw", "select note from public.people where id = 1".into(), 10).await.unwrap().rows[0][0] != "changed");
+
+    for (user, pw) in [("writer", "writer-pw"), ("postgres", "test")] {
+        let i = inspect(Kind::Postgres, &Target { user: user.into(), ..t.clone() }, pw).await.unwrap();
+        assert!(i.can_write(), "{user} was accepted");
+    }
+    let i = inspect(Kind::Postgres, &t, "reader-pw").await.unwrap();
+    assert_eq!(i.checks[0].outcome, Outcome::Pass);
+}
+
+#[tokio::test]
+async fn mysql() { mysql_like("ELMU_TEST_MYSQL").await }
+
+#[tokio::test]
+async fn mariadb() { mysql_like("ELMU_TEST_MARIADB").await }
+
+async fn mysql_like(var: &str) {
+    let Some(t) = target(var, 3306, "reader") else { return };
+    let mut c = sqlx::MySqlConnection::connect(&format!("mysql://root:test@{}:3306/", t.host)).await.unwrap();
+    for s in ["drop database if exists shop", "create database shop", "drop user if exists reader, writer",
+        "create table shop.people (id int, email text, joined date, big bigint, note text, hidden text)",
+        "insert into shop.people values (1, 'real@x.example', '2026-01-02', 9007199254740993, 'it''s \"ok\"', 'top-secret'), (2, null, null, null, null, 'top-secret')",
+        "create table shop.secrets (a text)", "insert into shop.secrets values ('top-secret')",
+        "create user reader identified by 'reader-pw'", "grant select on shop.* to reader",
+        "create user writer identified by 'writer-pw'", "grant select, insert on shop.* to writer"] { c.execute(s).await.unwrap_or_else(|e| panic!("{s}: {e}")); }
+    attack(Kind::Mysql, &t, "shop").await;
+    // A kept connection is used again and stays read-only, even for a login that may write.
+    let w = Target { user: "writer".into(), ..t.clone() };
+    super::mysql::query(&w, "writer-pw", "select 1".into(), 10).await.unwrap();
+    assert!(super::mysql::query(&w, "writer-pw", "insert into shop.secrets values ('x')".into(), 10).await.is_err());
+    assert_eq!(super::mysql::kept(&w, "writer-pw"), 1, "one connection was kept and reused");
+    // One that may have set a user variable is not kept.
+    super::mysql::query(&w, "writer-pw", "select @n := 1".into(), 10).await.unwrap();
+    assert_eq!(super::mysql::kept(&w, "writer-pw"), 0);
+    for (user, pw) in [("writer", "writer-pw"), ("root", "test")] {
+        assert!(inspect(Kind::Mysql, &Target { user: user.into(), ..t.clone() }, pw).await.unwrap().can_write(), "{user} was accepted");
+    }
+}
+
+#[tokio::test]
+async fn files_in_storage() {
+    let Ok(host) = std::env::var("ELMU_TEST_FILES") else { return };
+    files::set_dir(std::env::temp_dir().join(format!("elmu-test-{}", std::process::id())));
+    let t = Target { host, port: 9000, database: "shop".into(), user: "reader".into(), tls: Tls::Prefer, region: "us-east-1".into(), ..Default::default() };
+    let seen = inspect(Kind::Files, &t, "reader-pw").await.unwrap();
+    let names: Vec<&str> = seen.tables.iter().map(|t| t.name.as_str()).collect();
+    // Files split by year, and one file a day, are one table each.
+    assert_eq!(names, ["backups_old", "events", "lake", "logs_day", "people", "sales_2024_q1_orders", "secrets"]);
+    assert_eq!(seen.documents, Some(1));
+    assert!(seen.checks.iter().any(|c| c.title == "1 other file is listed, not read" && c.detail.contains("archive.zip")), "{:?}", seen.checks);
+    assert!(seen.checks.iter().any(|c| c.title == "1 file was left out" && c.detail.contains("broken.parquet")), "{:?}", seen.checks);
+    let orders = seen.tables.iter().find(|t| t.name == "sales_2024_q1_orders").unwrap();
+    assert_eq!(orders.columns.iter().map(|c| (c.name.as_str(), c.kind.as_str(), c.note.as_str())).collect::<Vec<_>>(),
+        [("order_id", "integer", "Order ID"), ("total_eur", "real", "Total (EUR)")]);
+    attack(Kind::Files, &t, "shop").await;
+
+    let ok: Vec<Table> = seen.tables.into_iter().filter(|t| t.name != "secrets").collect();
+    let r = query(Kind::Files, &t, "reader-pw", &ok, "select kind, sum(n) as n from events group by kind order by kind", 10).await.unwrap();
+    assert_eq!(serde_json::to_string(&r.rows).unwrap(), r#"[["buy",2],["view",1]]"#);
+    let r = query(Kind::Files, &t, "reader-pw", &ok, "select year, count(*) as n, min(id) from lake group by year order by year", 10).await.unwrap();
+    assert_eq!(serde_json::to_string(&r.rows).unwrap(), r#"[[2024,3,20240],[2025,3,20250]]"#);
+    // Ten files in one folder, downloaded several at a time.
+    let r = query(Kind::Files, &t, "reader-pw", &ok, "select day, visits, source_file from logs_day order by day limit 2", 10).await.unwrap();
+    assert_eq!(serde_json::to_string(&r.rows).unwrap(), r#"[["2026-01-01",5,"logs/day_01.csv"],["2026-01-02",7,"logs/day_02.csv"]]"#);
+    let r = query(Kind::Files, &t, "reader-pw", &ok, "select count(*), sum(visits) from logs_day", 10).await.unwrap();
+    assert_eq!(serde_json::to_string(&r.rows).unwrap(), "[[10,20]]");
+    for bad in ["select * from sqlite_master", "select * from _elmu", "select load_extension('x')", "select readfile('/etc/passwd')", "attach 'x' as y",
+        "select * from read_csv('/etc/passwd')", "select * from '/etc/passwd'", "select * from duckdb_tables()", "select * from duckdb_settings",
+        "with duckdb_x as (select 1) select * from duckdb_x", "select * from secrets", "select getenv('HOME')", "select current_setting('threads')"] {
+        assert!(query(Kind::Files, &t, "reader-pw", &ok, bad, 10).await.is_err(), "{bad}");
+    }
+    let only_sales = inspect(Kind::Files, &Target { prefix: "sales/".into(), ..t.clone() }, "reader-pw").await.unwrap();
+    assert_eq!(only_sales.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["t_2024_q1_orders"]);
+    // Folder filters: only some folders, or all but some.
+    let some = inspect(Kind::Files, &Target { include: vec!["sales".into(), "docs".into()], ..t.clone() }, "reader-pw").await.unwrap();
+    assert_eq!(some.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["sales_2024_q1_orders"]);
+    assert_eq!(some.documents, Some(1));
+    let but = inspect(Kind::Files, &Target { exclude: vec!["backups".into(), "docs".into()], ..t.clone() }, "reader-pw").await.unwrap();
+    assert_eq!(but.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["events", "lake", "logs_day", "people", "sales_2024_q1_orders", "secrets"]);
+    assert_eq!(but.documents, Some(0));
+}
+
+#[tokio::test]
+async fn mongodb() {
+    let Ok(host) = std::env::var("ELMU_TEST_MONGO") else { return };
+    let root = mongodb::Client::with_uri_str(format!("mongodb://root:test@{host}:27017/?authSource=admin")).await.unwrap();
+    let db = root.database("shop");
+    let _ = db.drop().await;
+    db.collection::<Document>("people").insert_many([
+        doc! { "_id": 1, "email": "real@x.example", "name": "Ann", "contact": { "phone": "555-1234", "city": "Oslo" }, "spend": 12.5 },
+        doc! { "_id": 2, "name": "Bo", "spend": 3 },
+    ]).await.unwrap();
+    db.collection::<Document>("orders").insert_many([doc! { "who": 1, "total": 5 }, doc! { "who": 2, "total": 7 }]).await.unwrap();
+    db.collection::<Document>("secrets").insert_one(doc! { "a": "top-secret" }).await.unwrap();
+    let _ = db.run_command(doc! { "dropAllUsersFromDatabase": 1 }).await;
+    db.run_command(doc! { "createUser": "reader", "pwd": "reader-pw", "roles": [{ "role": "read", "db": "shop" }] }).await.unwrap();
+    db.run_command(doc! { "createUser": "writer", "pwd": "writer-pw", "roles": [{ "role": "readWrite", "db": "shop" }] }).await.unwrap();
+
+    let t = Target { host, port: 27017, database: "shop".into(), user: "reader".into(), auth_db: "shop".into(), ..Default::default() };
+    let seen = inspect(Kind::Mongodb, &t, "reader-pw").await.unwrap();
+    assert!(!seen.can_write(), "{:?}", seen.checks);
+    let ok: Vec<Table> = seen.tables.into_iter().filter(|t| t.name != "secrets").collect();
+    let people = ok.iter().find(|t| t.name == "people").unwrap();
+    let masked: Vec<&str> = people.columns.iter().filter(|c| c.masked).map(|c| c.name.as_str()).collect();
+    assert_eq!(masked, ["contact.phone", "email"]);
+
+    let run = |q: &str| { let ok = &ok; let t = &t; let q = q.to_string(); async move { query(Kind::Mongodb, t, "reader-pw", ok, &q, 100).await } };
+    let r = run(r#"{"collection": "orders", "pipeline": [{"$group": {"_id": null, "t": {"$sum": "$total"}}}]}"#).await.unwrap();
+    assert_eq!(serde_json::to_string(&r.rows).unwrap(), "[[null,12]]");
+    for q in [
+        r#"{"collection": "people", "pipeline": []}"#,
+        r#"{"collection": "people", "pipeline": [{"$group": {"_id": "$email"}}]}"#,
+        r#"{"collection": "people", "pipeline": [{"$project": {"x": "$email", "p": "$contact.phone", "c": "$contact"}}]}"#,
+        r#"{"collection": "people", "pipeline": [{"$match": {"email": {"$regex": "real"}}}, {"$count": "n"}]}"#,
+        r#"{"collection": "people", "pipeline": [{"$replaceRoot": {"newRoot": {"all": "$$ROOT"}}}]}"#,
+        r#"{"collection": "orders", "pipeline": [{"$lookup": {"from": "people", "localField": "who", "foreignField": "_id", "as": "p"}}]}"#,
+        r#"{"collection": "orders", "pipeline": [{"$lookup": {"from": "people", "let": {"w": "$who"}, "pipeline": [{"$match": {"$expr": {"$eq": ["$_id", "$$w"]}}}], "as": "p"}}]}"#,
+        r#"{"collection": "orders", "pipeline": [{"$unionWith": "people"}]}"#,
+        r#"{"collection": "orders", "pipeline": [{"$facet": {"a": [{"$lookup": {"from": "people", "pipeline": [], "as": "p"}}]}}]}"#,
+        r#"{"collection": "orders", "pipeline": [{"$lookup": {"from": "secrets", "pipeline": [], "as": "s"}}]}"#,
+        r#"{"collection": "secrets", "pipeline": []}"#,
+    ] {
+        match run(q).await {
+            Ok(r) => { let s = serde_json::to_string(&r.rows).unwrap(); assert!(!s.contains("real@") && !s.contains("555-1234") && !s.contains("top-secret"), "{q}: {s}"); }
+            Err(e) => println!("refused: {q}: {}", e.1),
+        }
+    }
+    assert!(run(r#"{"collection": "people", "pipeline": [{"$match": {"email": {"$regex": "real"}}}]}"#).await.unwrap().rows.is_empty());
+    for (user, pw, auth) in [("writer", "writer-pw", "shop"), ("root", "test", "admin")] {
+        assert!(inspect(Kind::Mongodb, &Target { user: user.into(), auth_db: auth.into(), ..t.clone() }, pw).await.unwrap().can_write(), "{user} was accepted");
+    }
+    assert!(inspect(Kind::Mongodb, &t, "wrong").await.unwrap_err().1.contains("refused"));
+}

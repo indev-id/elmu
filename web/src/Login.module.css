@@ -1,0 +1,40 @@
+/* Signing in, setup and choosing a password. Class names here are local to these files; shared ones are written :global(). */
+.split { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: var(--bg); }
+.split.onboard { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+.split > main { min-width: 0; display: flex; flex-direction: column; gap: 20px; padding: 28px clamp(20px, 5vw, 72px); }
+.onboard :global(.column) { width: min(560px, 100%); }
+.onboard :global(.lead) h1 { font-size: clamp(24px, 2.4vw, 30px); }
+.deco { position: sticky; top: 12px; height: calc(100vh - 24px); margin: 12px 12px 12px 0; border-radius: 24px; overflow: hidden; isolation: isolate; display: flex; flex-direction: column; justify-content: flex-end; padding: clamp(18px, 2.6vw, 36px); background: var(--soft); }
+.deco > :global(.art) { inset: 0; height: auto; z-index: -1; mask-image: none; }
+.deco .corner { top: 16px; right: 16px; }
+.trail { padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+.trail li { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 12px; transition: background-color .28s; }
+.trail b, .trail small { display: block; }
+.trail b { font-size: 13.5px; font-weight: 500; }
+.trail small { font-size: 12px; color: var(--muted); }
+.trail :global(.num) { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--veil-on); color: var(--muted); font-size: 12px; font-weight: 600; transition: background-color .28s, color .28s; }
+.trail :global(.on) { background: light-dark(rgb(255 255 255 / .75), rgb(255 255 255 / .07)); }
+.trail :global(.on) b { font-weight: 600; }
+.trail :global(.on) :global(.num) { background: var(--fill); color: #fff; }
+.trail :global(.done) :global(.num) { background: var(--good); color: var(--good-ink); }
+.ask-one :global(.field) input:not([type='checkbox']), .ask-one textarea { min-height: 48px; padding: 0 14px; border-radius: 12px; font-size: 16px; }
+.ask-one textarea { padding: 12px 14px; }
+.howto { display: flex; flex-direction: column; gap: 14px; counter-reset: s; }
+.howto li { display: flex; gap: 12px; }
+.howto li::before { counter-increment: s; content: counter(s); width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--tint); color: var(--violet); font-size: 12px; font-weight: 600; }
+.howto b, .howto span { display: block; }
+.howto span { color: var(--muted); }
+.cmd { margin: 0; white-space: pre-wrap; word-break: break-all; background: var(--bg); }
+.corner { position: absolute; z-index: 2; top: 14px; right: 14px; }
+.brands { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.brands :global(.pick) { align-items: center; padding: 9px 10px; }
+.brands :global(.pick) span { min-width: 0; }
+.brands :global(.pick) svg { margin: 0; color: inherit; }
+@media (max-width: 860px) {
+  .split, .split.onboard { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .split > main { padding: 18px 20px; }
+  .deco { order: -1; position: relative; top: 0; height: 104px; margin: 8px 8px 0; border-radius: 20px; }
+  .deco :global(.glass) { display: none; }
+  .deco .corner { top: 12px; right: 12px; }
+}
+.center-link { align-self: center; color: var(--muted); }

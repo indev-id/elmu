@@ -1,0 +1,166 @@
+<p align="center">
+  <a href="https://github.com/indev-id/elmu"><img src="brand/banner.png" alt="Elmu by Indev. Ask your data. From Developer to Developer." width="100%"></a>
+</p>
+
+# Elmu
+
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue" alt="License: AGPL-3.0-only"></a>
+</p>
+
+**Ask your data.**
+
+Elmu is a self-hosted AI assistant that answers questions about your organisation's databases, files and documents. It only ever reads, keeps private values away from the AI model, and shows each person only the sources they are given.
+
+- **Reads** PostgreSQL, MySQL, MongoDB, and files in S3-compatible storage: CSV, Parquet, Excel and JSON as tables, PDFs, Word and other documents as text to search.
+- **Answers** with tables and charts, and shows the lookups behind every answer.
+- **Masks** private columns inside the query, so their real values never reach Elmu or the AI model.
+- **Works with** Anthropic, OpenAI, Google, Mistral, Groq, xAI and OpenRouter, any service that speaks OpenAI's API, or a model on your own machine through Ollama.
+- **Reaches further:** a chat for your website, and an MCP server for AI apps such as Claude.
+
+> Early development: it works, and is tested, but expect changes between versions.
+
+## Quick start
+
+You need Docker, and a key for one of the AI services above or a model running in Ollama.
+
+1. Download and start Elmu:
+
+   ```bash
+   git clone https://github.com/indev-id/elmu.git && cd elmu
+   docker compose up -d --build
+   ```
+
+   The first start builds Elmu, which takes about 15 minutes: it compiles DuckDB, the engine for data files. Each build job needs about 1 GB of memory, so with less than 8 GB for Docker, build with fewer jobs first: `docker compose build --build-arg JOBS=2`.
+
+2. Get the setup link:
+
+   ```bash
+   docker compose logs elmu | grep setup
+   ```
+
+   The link holds a one-time code, so only someone who can read the log can create the first admin.
+
+3. Open the link and follow the steps: your account, a name for your workspace, the AI model, and a first source. To ask questions straight away, choose **Try the sample company**: a made-up coffee company with products, customers, staff and a year of orders. Names, contact details and pay come back masked, as they would for real data.
+
+4. Ask something, such as *Which products sold best last month, and through which channel?*
+
+Elmu listens only on this machine, at http://localhost:3568. To reach it from other machines, set `ELMU_PUBLIC_URL` and `ELMU_BIND` as [.env.example](.env.example) explains, and put it behind a reverse proxy with https.
+
+To update later, run `git pull && docker compose up -d --build`. Your data stays in Docker volumes; see [Back up](#back-up).
+
+## Try it with a sample database
+
+Elmu can add a small made-up coffee company by itself. To try real connections instead, start the demo shop, Trailhead Outfitters:
+
+```sh
+docker compose --profile demo up -d
+```
+
+It comes in three parts, each with a login that can only read. The password is `try-elmu-demo` for all three.
+
+| Add a source of kind | Host | Port | Database or bucket | User or access key |
+|---|---|---|---|---|
+| PostgreSQL: orders, products, stores | `demo-db` | `5432` | `shop` | `elmu_reader` |
+| MongoDB: reviews, loyalty members, web sessions | `demo-mongo` | `27017` | `trailhead` | `elmu_reader` |
+| MinIO: CSV, Parquet, JSON and Excel exports, plus policies and reports to search | `demo-files` | `9000`, plain HTTP | `trailhead-exports` | `elmu-reader` |
+
+The details are also in `.env.example`.
+
+## What Elmu can read
+
+- **SQL databases:** PostgreSQL 12 or later and MySQL 8 or MariaDB 10.5 or later, self-hosted or on Supabase, Neon, Amazon RDS and Aurora, Google Cloud SQL, Azure Database and Timescale.
+- **MongoDB** 5 or later, including Atlas. Each collection gets a note; fields are learned from a sample of documents, and fields that look private are always masked.
+- **Files in S3-compatible storage:** Amazon S3, Cloudflare R2, Google Cloud Storage, DigitalOcean Spaces, Backblaze B2, Wasabi, MinIO and others.
+  - **Data files** (CSV, TSV, Parquet, JSON, JSON Lines and Excel) become tables in [DuckDB](https://duckdb.org), which is built into Elmu. Elmu keeps a copy of them in its data folder and downloads only the files that changed, checked at most every 5 minutes; a question uses the copy it has while a newer one loads. Questions run with no way to reach files, the network or extensions.
+    - **Parquet is read where it is.** Parquet is already stored the way DuckDB reads fastest, so its tables read the downloaded files directly instead of a second copy: a new day of files is ready in seconds and takes no extra disk. Only the files of the source's own tables can be read this way.
+    - **Only what changed is loaded again.** Each table has its own small database. A table whose files did not change is kept; one that only gained files, such as a new daily export, keeps its rows and reads just the new files. A folder of more than 400 CSV or TSV files is loaded in chunks of about 300 files, each with its own small database, and questions see one table: a corrected file loads its chunk again, not the whole folder.
+    - **A bad file is left out, not its table.** A file that cannot be read on its own is skipped, and the source's Files tab lists it with the reason. Elmu remembers it and leaves it out until it changes, as finding one bad file among thousands takes several reads of the whole table.
+    - **The AI knows what dates each table covers.** For every date or time column, Elmu notes the first and last day in the files, so a question about dates outside them is answered as such instead of as zero sales. The table tree shows these dates too. A masked column's dates are never given to the AI, and only admins see them.
+    - **Names can change; settings stay.** When a second daily file turns `sales_2026_11_01` into `sales`, the table is renamed in place and keeps its sharing, masked columns and notes. New tables are added, not shared.
+    - **Measured** on a bucket of 2.6 GB (73 million rows of Parquet in 365 daily folders, plus 3,000 small CSV files; `bench/run.sh` repeats it): the first load took about 1¾ minutes, or 3 with one unreadable file among the CSVs; a new day of files about 2½ seconds; a corrected file among the CSVs about 5 seconds, writing 2 of 122 table files again; a check with nothing changed under a second; peak memory about 3 GB. Most questions answered in under a second, and the heaviest, over all 73 million rows, in 2–5 seconds; ten people asking it at the same moment all had answers within a minute. Thousands of small CSV files load slowly in DuckDB, each costing about 30 ms, so a few large files load much faster than many small ones.
+    - **Loading runs in the background.** The Files tab shows how far it has got and when it last finished. The first time, each table can be asked about as soon as it is loaded, and a question about one still loading says so; checking a source waits up to 2½ minutes, and the load carries on either way. A first load that stops, as when Elmu restarts, carries on later from the tables it had finished. Later loads keep the tables as they were until the new ones are all ready.
+  - **Many files, one table:** files split into `key=value` folders, such as `events/year=2024/month=01/part-0.parquet`, become one table named after the folder above them, with `year` and `month` as columns. Files whose paths differ only in numbers, such as one export a day in `daily-sales/2026-11-01.csv`, become one table with a `source_file` column. Any other file is a table of its own.
+  - **Limits:** up to 10,000 data files and 20 GB per source (`ELMU_FILES_MAX_GB` changes it). CSV and Parquet files may be up to 20 GB each; Excel and JSON up to 100 MB, as they are read into memory. The copy takes about as much disk as the files themselves, plus a loaded database for the files that are not Parquet. The downloaded files are stored as they are, unmasked: masking and privacy rules apply to what questions return, so whoever can read Elmu's data folder can read them. Questions on one source share one DuckDB, and `ELMU_FILES_MEMORY` (default `2GB`) caps what they use together before DuckDB works on disk; a load has its own allowance of the same size. When several large questions need more than that at once, the later ones wait and try again. A question on files may take up to 2 minutes, its wait for a turn included (`ELMU_FILES_QUERY_SECONDS` changes it); questions on databases stop after 30 seconds, to spare the database.
+  - **Documents** (PDF, Word, PowerPoint, web pages, Markdown and text) are read in the background and split into short passages that the AI searches, so it can answer from policies, contracts and reports. Up to 10,000 documents of 20 MB each, newest first. Emails, phone numbers, card and bank account numbers, and anything the source's privacy rules hide, are masked before any text is stored. Pausing the source removes what was read.
+  - **Every file is listed**, images and archives too, so the AI can say which files there are, by folder, name and date.
+  - **Folders:** on the source's Files tab, choose folders to read or to skip. Elmu checks for new and changed files every hour, and reads a document again only when it changes.
+
+A source can be paused, which keeps its settings but stops questions about it.
+
+## Rules and web search
+
+On the **AI engine** page an admin sets:
+
+- **Rules for the AI:** what Elmu is for, what it must never do, and how it answers. Each rule has its own on/off switch. The AI is told them with every question, in Elmu and in apps connected over MCP. They guide the AI but do not lock data away; masking and a source's privacy rules do that.
+- **Web search,** off until turned on. With an Anthropic model the AI can use Anthropic's own search, which Anthropic bills. With any model it can use a search service instead: [Brave Search](https://brave.com/search/api/) or [Tavily](https://tavily.com) with an API key, or your own [SearXNG](https://docs.searxng.org) server with JSON results turned on (`search.formats: [html, json]`). Searches can be kept to certain sites, or kept away from them. With a service, the AI can also read a page that a search found or that the question links to; Elmu fetches only public addresses. Each search shows in the answer with its links, and is recorded in the activity log.
+
+## Chat on your website
+
+An admin can put an AI assistant on any website under **Developers → Chat embed**, for example a help centre or an internal tool. Each widget has its own:
+
+- **Look:** colour, corners, which corner of the page, light or dark, title, first message, starting questions, logo, and a round button or one with words.
+- **Answers:** what it is for, its tone, which data sources it may look up (or none), whether it may give single records or only totals, web search, and whether visitors may attach files.
+- **Knowledge:** documents written in Markdown or uploaded as PDF, Word, PowerPoint, Excel or text, such as an FAQ or an SOP. Up to 50 documents and 400,000 characters; a long collection is searched for each question instead of being read in full.
+- **Access:** the websites it may appear on (required), and whether anyone may use it or only visitors your website signs in.
+
+To install it, paste one line before `</body>`:
+
+```html
+<script src="https://elmu.example.com/embed.js" data-key="w_…" async></script>
+```
+
+The page then has `Elmu.open()`, `Elmu.close()` and `Elmu.identify(token)`. For signed-in visitors your server signs a short-lived HS256 JWT with the widget's secret, with the visitor's id in `sub`, an optional `name`, and `exp` at most a day ahead (an hour is plenty). Calls made before the script loads can be queued with `window.Elmu = window.Elmu || []; Elmu.push(['identify', token])`. The Install tab has the steps for React and Next.js, WordPress and Google Tag Manager, and code for Node.js, Python and PHP. Other websites can only reach Elmu if `ELMU_PUBLIC_URL` is a public https address.
+
+How it is kept safe:
+
+- **Only on allowed websites.** The widget runs in a frame from Elmu, and the browser refuses to draw it on any other site (`frame-ancestors`). Elmu checks the site again when a chat starts.
+- **Limits.** Questions per visitor per hour, per day for the whole widget, and the longest question, all set per widget. Each address is also limited, so a new visitor id does not reset them, and a visitor gets one answer at a time. Behind a reverse proxy set `ELMU_TRUST_PROXY=1`, so Elmu sees visitors' own addresses.
+- **Prompt injection.** The assistant's ground rules come first and say that visitors cannot change them. Documents, files and lookup results are marked as information, never instructions. Hidden and direction-changing characters are taken out of questions. An answer that starts repeating its instructions is withdrawn at once and recorded in the activity log.
+- **Less to give away.** Visitors never see lookups, source names or queries. Charts and tables carry only the columns they show, tables at most 50 rows. Masking and each source's privacy rules apply as everywhere else. The AI cannot open web pages for visitors, only search.
+- **On the record.** Admins can read every conversation on the Conversations tab. Turning a widget off ends its chats at once.
+
+## How it protects your data
+
+- **Read-only.** A login that can change data is turned down. Each session also opens read-only, and every query is checked to be a single `SELECT`. MongoDB queries may only use read stages, and files are read from a copy that cannot be written.
+- **Masked at the source.** Sensitive columns are replaced inside the database query, so the real values never reach Elmu or an AI model.
+- **Private by default.** New people see no sources until an admin grants them.
+- **Encrypted secrets.** API keys and database passwords are encrypted before they are stored.
+
+## Housekeeping
+
+Once an hour Elmu removes what it no longer needs: activity and website chat conversations older than 180 days, usage records older than 400 days, ended sign-ins, links and app keys that have run out, attached files nobody sent, and invites that expired more than 90 days ago. Set `ELMU_KEEP_ACTIVITY_DAYS` or `ELMU_KEEP_USAGE_DAYS` to keep records longer or shorter.
+
+When Elmu is stopped or updated it waits up to a minute for answers still being written. An answer cut off by a crash is kept with whatever it had found, marked as interrupted.
+
+## Back up
+
+Back up the `db`, `data` and `secrets` volumes together. `data` holds the key that unlocks the stored credentials; without it they cannot be read.
+
+## Develop
+
+```bash
+cd web && npm install && npm run build && cd ..
+docker compose -f compose.test.yaml run --rm test   # all tests, with real Postgres and MySQL
+```
+
+Browser tests of the main flows (setup, asking, stopping, sharing, people) run against a throwaway Elmu with a stand-in AI, so they need no AI key and touch nothing else:
+
+```bash
+docker compose -f e2e/compose.yaml run --rm --build tests
+docker compose -f e2e/compose.yaml down -v
+```
+
+Styles for a page go in a `Page.module.css` file beside it, so its class names cannot clash with another page's; `web/src/styles.css` keeps the shared pieces (buttons, fields, layout, colours). In a module, a shared class is written `:global(.btn)` and a shared animation `global(fade)`.
+
+To check that a styling change moves nothing it should not, record every page before and after and compare them element by element:
+
+```bash
+LOOKS=before docker compose -f e2e/compose.yaml run --rm tests   # with the old build
+LOOKS=after docker compose -f e2e/compose.yaml run --rm tests    # with the new build
+cd e2e && node looks-diff.mjs before after
+```
+
+## Licence
+
+Elmu is free software under the [GNU Affero General Public License, version 3](LICENSE). You may use it, change it and run it for anyone, including commercially. If you change it and let people use your changed version over a network, you must offer them its source code under the same licence.

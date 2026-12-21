@@ -1,0 +1,9 @@
+Support escalation playbook
+
+Tier 1 answers order status, returns and sizing questions. Escalate to Tier 2 when a customer reports a safety
+problem with gear, such as a failed carabiner, a leaking stove or a tent pole that snapped.
+
+Safety reports are logged within one hour and the product is pulled from sale while it is checked. The customer gets
+a full refund and a prepaid label, whatever the age of the item.
+
+Warranty claims over $500 need a manager's approval. The on-call manager this quarter is Dana Ortiz, dana.ortiz@trailhead.example.
