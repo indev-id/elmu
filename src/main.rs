@@ -13,6 +13,7 @@ mod llm;
 mod mcp;
 mod search;
 mod sources;
+mod sso;
 mod web;
 
 use sqlx::{PgPool, postgres::PgPoolOptions};

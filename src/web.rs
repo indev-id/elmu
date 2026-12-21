@@ -1,5 +1,5 @@
 //! Routes, security headers and the built-in web app.
-use crate::{App, api::{self, apps}, embed::{origin_allowed, public::{frame_policy, load, origin_of}}, error::AppError, mcp};
+use crate::{App, api::{self, apps}, sso, embed::{origin_allowed, public::{frame_policy, load, origin_of}}, error::AppError, mcp};
 use axum::{Router, body::Body, extract::DefaultBodyLimit, extract::{Path, Request, State}, http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}};
 use rust_embed::RustEmbed;
@@ -28,6 +28,9 @@ pub fn router(app: App) -> Router {
         .nest("/api/upload/w", api::visitor_upload_routes().layer(middleware::from_fn(guard_api))
             .layer(DefaultBodyLimit::max(VISITOR_UPLOAD)).layer(RequestBodyLimitLayer::new(VISITOR_UPLOAD)))
         .route("/embed/{key}", get(widget_page))
+        // Company sign-in: the browser goes to the provider and comes back here.
+        .route("/auth/sso", get(sso::start))
+        .route(sso::CALLBACK, get(sso::callback))
         .merge(for_apps())
         .nest("/api", api::routes().layer(middleware::from_fn(guard_api)).layer(RequestBodyLimitLayer::new(2 * 1024 * 1024)))
         .fallback(asset)

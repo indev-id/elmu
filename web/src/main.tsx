@@ -38,13 +38,13 @@ function App() {
   if (error) return <div className="center"><Note>{error}</Note><button className="btn plain" onClick={refresh}>Try again</button></div>
   if (!status) return <Loader />
   const { user, setup } = status
-  if (path === '/invite') return <Invite onDone={async () => { await refresh(); go('/') }} />
+  if (path === '/invite') return <Invite sso={status.sso} onDone={async () => { await refresh(); go('/') }} />
   if (path === '/reset') return <Reset onDone={async () => { go('/'); await refresh() }} />
   // A shared chat opens on its own page, signed in or not.
   const shared = path.match(/^\/s\/([A-Za-z0-9_-]{20,64})$/)?.[1]
   if (shared && status.has_admin) return <SharedPage key={`${shared}:${user?.id ?? ''}`} token={shared} workspace={status.workspace} signedIn={!!user} refresh={refresh} />
   if (!status.has_admin || (user && setup && !setup.done)) return <Suspense fallback={<Loader />}><Setup status={status} refresh={refresh} /></Suspense>
-  if (!user) return path === '/forgot' ? <Forgot /> : <Login workspace={status.workspace} onDone={refresh} />
+  if (!user) return path === '/forgot' ? <Forgot /> : <Login workspace={status.workspace} sso={status.sso} onDone={refresh} />
   // An AI app sent the person here to approve it; once signed in, that comes first.
   if (path === '/oauth/authorize') return <Suspense fallback={<Loader />}><Authorize user={user} workspace={status.workspace} signedOut={refresh} /></Suspense>
   if (user.choose_password && !later && path !== '/account') return <ChoosePassword email={user.email} onDone={refresh} onLater={() => { try { sessionStorage.setItem('password-later', '1') } catch { /* private window */ } setLater(true) }} />

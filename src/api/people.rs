@@ -21,15 +21,19 @@ pub async fn login(State(app): State<App>, Json(b): Json<Login>) -> Result<impl 
     let email = b.email.trim().to_lowercase();
     if email.len() > 254 || b.password.len() > 512 { return Err(AppError::bad("That email and password do not match.")); }
     app.throttle.attempt(&email)?;
-    let found: Option<(Uuid, String)> = sqlx::query_as("select id, password_hash from users where email = $1 and not disabled")
+    let found: Option<(Uuid, Option<String>, String)> = sqlx::query_as("select id, password_hash, role from users where email = $1 and not disabled")
         .bind(&email).fetch_optional(&app.db).await?;
-    let (id, hash) = found.unzip();
+    let (id, hash, role) = (found.as_ref().map(|f| f.0), found.as_ref().and_then(|f| f.1.clone()), found.as_ref().map(|f| f.2.clone()));
     if !crypto::verify_password(b.password, hash).await {
         auth::audit(&app.db, id, "login.failed", json!({})).await;
         return Err(AppError(StatusCode::UNAUTHORIZED, "That email and password do not match.".into()));
     }
     let id = id.ok_or_else(|| AppError::internal("verified a missing user"))?;
     app.throttle.clear(&email);
+    // Asked only once the password is right, so it says nothing about who has an account.
+    if let Some(s) = crate::sso::settings(&app).await? && s.admin_passwords_only && role.as_deref() != Some("admin") {
+        return Err(AppError::forbidden(format!("Sign in with {} instead.", s.label)));
+    }
     auth::audit(&app.db, Some(id), "login", json!({})).await;
     Ok((auth::start_session(&app, id).await?, Json(json!({}))))
 }
@@ -40,7 +44,7 @@ pub async fn logout(State(app): State<App>, SessionToken(t): SessionToken) -> Re
 
 #[derive(Serialize, FromRow)]
 struct Person { id: Uuid, email: String, name: String, role: String, disabled: bool, sources: Vec<Uuid>,
-    created_at: DateTime<Utc>, last_login_at: Option<DateTime<Utc>>, choose_password: bool }
+    created_at: DateTime<Utc>, last_login_at: Option<DateTime<Utc>>, choose_password: bool, sso: bool, password: bool }
 #[derive(Serialize, FromRow)]
 struct Invite { id: Uuid, email: String, name: String, role: String, sources: Vec<Uuid>, created_at: DateTime<Utc>, expires_at: DateTime<Utc>, invited_by: Option<String> }
 
@@ -48,7 +52,7 @@ struct Invite { id: Uuid, email: String, name: String, role: String, sources: Ve
 pub async fn list(State(app): State<App>, _: Admin) -> Result<Json<Value>> {
     let people: Vec<Person> = sqlx::query_as(
         "select u.id, u.email, u.name, u.role, u.disabled, array(select source_id from source_grants g where g.user_id = u.id) as sources,
-                u.created_at, u.last_login_at, u.choose_password from users u order by u.created_at")
+                u.created_at, u.last_login_at, u.choose_password, u.sso_subject is not null as sso, u.password_hash is not null as password from users u order by u.created_at")
         .fetch_all(&app.db).await?;
     let invites: Vec<Invite> = sqlx::query_as(
         "select i.id, i.email, i.name, i.role, array(select s.id from sources s where s.id = any(i.source_ids)) as sources, i.created_at, i.expires_at, b.name as invited_by
@@ -208,7 +212,7 @@ pub async fn my_password(State(app): State<App>, u: User, SessionToken(t): Sessi
     auth::check_password(&b.password)?;
     if b.current.len() > 512 { return Err(AppError::bad("That is not your current password.")); }
     app.throttle.attempt(&u.email)?;
-    let hash: Option<String> = sqlx::query_scalar("select password_hash from users where id = $1").bind(u.id).fetch_optional(&app.db).await?;
+    let hash: Option<String> = sqlx::query_scalar::<_, Option<String>>("select password_hash from users where id = $1").bind(u.id).fetch_optional(&app.db).await?.flatten();
     if !crypto::verify_password(b.current, hash).await {
         auth::audit(&app.db, Some(u.id), "password.change_failed", json!({})).await;
         return Err(AppError::bad("That is not your current password."));
@@ -243,10 +247,10 @@ pub struct Token { token: String }
 const STALE: &str = "This invite has expired or was already used. Ask for a new one.";
 
 pub async fn open_invite(State(app): State<App>, Json(b): Json<Token>) -> Result<Json<Value>> {
-    let found: Option<(String, String)> = sqlx::query_as("select email, name from invites where token_hash = $1 and accepted_at is null and expires_at > now()")
+    let found: Option<(String, String, String)> = sqlx::query_as("select email, name, role from invites where token_hash = $1 and accepted_at is null and expires_at > now()")
         .bind(crypto::digest(&b.token)).fetch_optional(&app.db).await?;
-    let (email, name) = found.ok_or_else(|| AppError::not_found(STALE))?;
-    Ok(Json(json!({ "email": email, "name": name })))
+    let (email, name, role) = found.ok_or_else(|| AppError::not_found(STALE))?;
+    Ok(Json(json!({ "email": email, "name": name, "role": role })))
 }
 
 #[derive(Deserialize)]
@@ -256,9 +260,12 @@ pub async fn accept(State(app): State<App>, Json(b): Json<Accept>) -> Result<imp
     let name = auth::clean_name(&b.name)?;
     auth::check_password(&b.password)?;
     let token = crypto::digest(&b.token);
-    let open: bool = sqlx::query_scalar("select exists (select 1 from invites where token_hash = $1 and accepted_at is null and expires_at > now())")
-        .bind(&token).fetch_one(&app.db).await?;
-    if !open { return Err(AppError::not_found(STALE)); }
+    let open: Option<String> = sqlx::query_scalar("select role from invites where token_hash = $1 and accepted_at is null and expires_at > now()")
+        .bind(&token).fetch_optional(&app.db).await?;
+    let role = open.ok_or_else(|| AppError::not_found(STALE))?;
+    if let Some(s) = crate::sso::settings(&app).await? && s.admin_passwords_only && role != "admin" {
+        return Err(AppError::bad(format!("Join with {} instead.", s.label)));
+    }
     let hash = crypto::hash_password(b.password).await.map_err(AppError::internal)?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;

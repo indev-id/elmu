@@ -10,7 +10,9 @@ const COOKIE: &str = "elmu_session";
 const SESSION_DAYS: i32 = 14;
 
 #[derive(Clone, Serialize, FromRow)]
-pub struct User { pub id: Uuid, pub email: String, pub name: String, pub role: String, pub choose_password: bool }
+pub struct User { pub id: Uuid, pub email: String, pub name: String, pub role: String, pub choose_password: bool,
+    /// False for someone who only signs in through the company's identity provider.
+    pub password: bool }
 /// Extractor that refuses anyone who is not an admin.
 pub struct Admin(pub User);
 
@@ -31,7 +33,7 @@ impl FromRequestParts<App> for User {
 /// The person signed in, if anyone is, for pages that also open without signing in.
 pub async fn signed_in(app: &App, headers: &HeaderMap) -> Result<Option<User>> {
     let Some(token) = session_token(headers) else { return Ok(None) };
-    Ok(sqlx::query_as("select u.id, u.email, u.name, u.role, u.choose_password from sessions s join users u on u.id = s.user_id
+    Ok(sqlx::query_as("select u.id, u.email, u.name, u.role, u.choose_password, u.password_hash is not null as password from sessions s join users u on u.id = s.user_id
                        where s.token_hash = $1 and s.expires_at > now() and not u.disabled")
         .bind(crypto::digest(token)).fetch_optional(&app.db).await?)
 }

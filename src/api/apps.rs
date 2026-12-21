@@ -358,7 +358,7 @@ pub async fn caller(app: &App, token: &str) -> Result<Option<Caller>> {
     if last.is_none_or(|l| chrono::Utc::now() - l > chrono::Duration::minutes(1)) {
         sqlx::query("update app_connections set last_used_at = now() where id = $1").bind(connection).execute(&app.db).await?;
     }
-    Ok(Some(Caller { user: User { id, email, name, role, choose_password }, connection, source_ids, app: app_name }))
+    Ok(Some(Caller { user: User { id, email, name, role, choose_password, password: true }, connection, source_ids, app: app_name }))
 }
 
 // ---- The Developers page -----------------------------------------------------------------------

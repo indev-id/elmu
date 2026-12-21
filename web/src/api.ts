@@ -1,7 +1,9 @@
 export type Role = 'admin' | 'member' | 'viewer'
-export type User = { id: string; email: string; name: string; role: Role; choose_password?: boolean }
+export type User = { id: string; email: string; name: string; role: Role; choose_password?: boolean; password?: boolean }
 export type Code = { url: string; version: string }
-export type Status = { has_admin: boolean; user: User | null; workspace: string | null; source?: Code; setup?: { done: boolean; ai: string | null; sources: number } }
+/** Company sign-in, when an admin set it up. */
+export type Sso = { label: string; admin_passwords_only: boolean }
+export type Status = { has_admin: boolean; user: User | null; workspace: string | null; source?: Code; sso?: Sso | null; setup?: { done: boolean; ai: string | null; sources: number } }
 export type Kind = 'postgres' | 'mysql' | 'mongodb' | 'files'
 export type Check = { outcome: 'pass' | 'warn' | 'fail'; title: string; detail: string }
 export type Column = { name: string; type: string; masked: boolean; note?: string; range?: [string, string] }
@@ -19,7 +21,7 @@ export type Detect = 'email' | 'phone' | 'card' | 'iban' | 'ip' | 'custom'
 export type Rule = { type: 'values'; detect: Detect; pattern?: string; on: boolean } | { type: 'columns'; names: string[]; on: boolean } | { type: 'guide'; text: string; on: boolean }
 export type Source = { id: string; kind: Kind; brand: string; name: string; description: string; logo?: string; active: boolean; place: string; tables: Table[]; rules: Rule[]; checks?: Check[]; target?: Target; checked_at?: string }
 export type Rows = { columns: string[]; rows: (string | number | boolean | null)[][]; truncated: boolean }
-export type Person = User & { disabled: boolean; sources: string[]; created_at: string; last_login_at: string | null; choose_password: boolean }
+export type Person = User & { disabled: boolean; sources: string[]; created_at: string; last_login_at: string | null; choose_password: boolean; sso: boolean }
 export type Invite = { id: string; email: string; name: string; role: Role; sources: string[]; created_at: string; expires_at: string; invited_by: string | null }
 
 export type ChatRow = { id: string; title: string; project_id: string | null; updated_at: string; state: 'busy' | 'done' | 'stopped'; unread?: boolean }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { api, count, type Invite, type Person, type Role, type SourceRow, type User } from './api'
 import { SourceLogo } from './catalog'
 import { Button, Chip, ConfirmButton, Copy, Field, Icon, Link, Note, Pick, Skeleton, Switch, useAction, useLoad, type IconName } from './ui'
+import { CompanySignIn } from './Sso'
 import css from './People.module.css'
 
 const ROLES: { role: Role; title: string; sub: string; icon: IconName }[] = [
@@ -67,6 +68,7 @@ export function People({ me }: { me: User }) {
   return <>
     <header><div><h1>People and access</h1><p className="muted">Who can sign in, and which data sources each person can ask about.</p></div>
       <Button onClick={() => setInviting(true)}><Icon name="plus" />Invite people</Button></header>
+    <CompanySignIn />
     <div className="srcbar">
       <label className="findbox"><Icon name="search" size={15} /><span className="sr">Find a person</span><input type="search" placeholder="Find by name or email" value={find} onChange={(e) => setFind(e.target.value)} /></label>
       {tabs.length > 1 && <div className="tabs" role="group" aria-label="Show">{tabs.map(([v, t, n]) => <button key={v} type="button" aria-pressed={show === v} onClick={() => setShow(v)}>{t} {n}</button>)}</div>}
@@ -155,12 +157,12 @@ function PersonPanel({ p, me, all, reload }: { p: Person; me: User; all: SourceR
         <input className={css.nameinput} autoFocus maxLength={80} value={name} aria-label="Name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); setName(p.name); setNaming(false) } }} onBlur={(e) => e.currentTarget.form?.requestSubmit()} />
       </form> : <h2 className="row">{p.name}{mine && <small className="you">You</small>}<button type="button" className="iconbtn" aria-label="Change name" title="Change name" onClick={() => setNaming(true)}><Icon name="pen" size={13} /></button></h2>}
       <p className="muted">{p.email}</p>
-      <p className={css.dmeta}><Status s={p.disabled ? 'off' : 'active'} /><span><Icon name="clock" size={13} />{p.last_login_at ? `Signed in ${since(p.last_login_at)}` : 'Has not signed in yet'}</span><span>Joined {day(p.created_at)}</span></p>
+      <p className={css.dmeta}><Status s={p.disabled ? 'off' : 'active'} />{p.sso && <span><Icon name="shield" size={13} />Company sign-in</span>}<span><Icon name="clock" size={13} />{p.last_login_at ? `Signed in ${since(p.last_login_at)}` : 'Has not signed in yet'}</span><span>Joined {day(p.created_at)}</span></p>
     </div></div>
     <Note>{act.error}</Note><Note tone="good">{said}</Note>
     <Section title="Role" sub={mine ? 'You cannot change your own role, so Elmu always keeps an admin.' : undefined}><RolePicker value={p.role} disabled={mine} onPick={(role) => change({ role })} /></Section>
     <Section title="Data sources" sub={p.role === 'member' ? 'What they can ask about. Changes apply to their next question.' : undefined}><SourcePicker role={p.role} value={sources} all={all} onChange={pickSources} /></Section>
-    {!p.disabled && !mine && <Section title="Password" sub={p.choose_password ? `${first} is still using a password an admin set. They are asked to choose their own when they sign in.` : 'Set one for them, or make a one-time link so they choose it themselves.'}>
+    {!p.disabled && !mine && <Section title="Password" sub={!p.password ? `${first} signs in with your company sign-in and has no password here. Set one only if they need another way in.` : p.choose_password ? `${first} is still using a password an admin set. They are asked to choose their own when they sign in.` : 'Set one for them, or make a one-time link so they choose it themselves.'}>
       <form className="stack" onSubmit={setPw}>
         <Field label="New password" type="password" generate autoComplete="new-password" minLength={12} required help="At least 12 characters. They choose their own after signing in." value={password} onValue={setPassword} />
         <div className="row"><Button kind="plain" type="submit" busy={pw.busy} disabled={password.length < 12}>Set password</Button>
@@ -290,12 +292,13 @@ export function Account({ me, onChanged }: { me: User; onChanged: () => Promise<
         <Field label="Your name" autoComplete="name" maxLength={80} required value={name} onValue={setName} />
         <Note>{nameAct.error}</Note><Note tone="good">{said[0]}</Note>
         <div><Button kind="plain" type="submit" busy={nameAct.busy} disabled={!name.trim() || name.trim() === me.name}>Save name</Button></div></form></section>
-      <section className="box stack"><h2>Password</h2><form className="stack" onSubmit={savePw}>
+      {me.password === false ? <section className="box stack"><h2>Password</h2><p className="muted">You sign in with your company account, so you have no password here.</p></section>
+      : <section className="box stack"><h2>Password</h2><form className="stack" onSubmit={savePw}>
         <input className="sr" type="email" autoComplete="username" value={me.email} readOnly tabIndex={-1} aria-hidden />
         <Field label="Current password" type="password" autoComplete="current-password" required value={current} onValue={setCurrent} />
         <Field label="New password" type="password" generate autoComplete="new-password" required minLength={12} help="At least 12 characters. You stay signed in here." value={password} onValue={setPassword} />
         <Note>{pwAct.error}</Note><Note tone="good">{said[1]}</Note>
-        <div><Button kind="plain" type="submit" busy={pwAct.busy} disabled={!current || password.length < 12}>Change password</Button></div></form></section>
+        <div><Button kind="plain" type="submit" busy={pwAct.busy} disabled={!current || password.length < 12}>Change password</Button></div></form></section>}
     </div>
   </>
 }

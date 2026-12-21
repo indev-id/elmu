@@ -16,6 +16,7 @@ Elmu is a self-hosted AI assistant that answers questions about your organisatio
 - **Answers** with tables and charts, and shows the lookups behind every answer.
 - **Masks** private columns inside the query, so their real values never reach Elmu or the AI model.
 - **Works with** Anthropic, OpenAI, Google, Mistral, Groq, xAI and OpenRouter, any service that speaks OpenAI's API, or a model on your own machine through Ollama.
+- **Signs people in** with a password, or with their company account through Google, Microsoft Entra ID, Okta, Keycloak or any OpenID Connect provider.
 - **Reaches further:** a chat for your website, and an MCP server for AI apps such as Claude.
 
 > Early development: it works, and is tested, but expect changes between versions.
@@ -119,12 +120,22 @@ How it is kept safe:
 - **Less to give away.** Visitors never see lookups, source names or queries. Charts and tables carry only the columns they show, tables at most 50 rows. Masking and each source's privacy rules apply as everywhere else. The AI cannot open web pages for visitors, only search.
 - **On the record.** Admins can read every conversation on the Conversations tab. Turning a widget off ends its chats at once.
 
+## Company sign-in
+
+People can sign in with their company account instead of a password for Elmu. An admin sets it up under **People and access**, then **Company sign-in**:
+
+1. Register Elmu with your provider as a web app, and give it the redirect address Elmu shows: your `ELMU_PUBLIC_URL` followed by `/auth/sso/callback`. Set `ELMU_PUBLIC_URL` to the address people open Elmu at before you do this, because the provider only sends people back to that address.
+2. Paste the issuer, client ID and client secret the provider gives you. Elmu checks that it can reach the provider before saving.
+3. Choose who can join: only people you invite, or anyone with an email at your company's domains, as a member or a viewer. A member who joins this way sees no sources until you grant some.
+
+Invited people can then join with their company account, and people who already have an account here sign in with it too; Elmu matches them by email the first time. You can also let only admins use passwords, so everyone else signs in through the provider while admins keep a way in if it is down. Elmu only accepts ID tokens signed with the provider's published keys, and never sees anyone's company password.
+
 ## How it protects your data
 
 - **Read-only.** A login that can change data is turned down. Each session also opens read-only, and every query is checked to be a single `SELECT`. MongoDB queries may only use read stages, and files are read from a copy that cannot be written.
 - **Masked at the source.** Sensitive columns are replaced inside the database query, so the real values never reach Elmu or an AI model.
 - **Private by default.** New people see no sources until an admin grants them.
-- **Encrypted secrets.** API keys and database passwords are encrypted before they are stored.
+- **Encrypted secrets.** API keys, database passwords and the company sign-in secret are encrypted before they are stored.
 
 ## Housekeeping
 

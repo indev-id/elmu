@@ -17,7 +17,7 @@ pub async fn status(State(app): State<App>, user: Result<User>) -> Result<Json<V
     // The name only, so the sign-in page can say where it leads.
     // Where Elmu's source code is, as its licence asks: from Cargo.toml, so a changed copy points to its own.
     let mut out = json!({ "has_admin": has_admin(&app.db).await?, "user": user, "workspace": space.as_ref().map(|w| &w["name"]),
-        "source": { "url": env!("CARGO_PKG_REPOSITORY"), "version": env!("CARGO_PKG_VERSION") } });
+        "source": { "url": env!("CARGO_PKG_REPOSITORY"), "version": env!("CARGO_PKG_VERSION") }, "sso": crate::sso::public(&app).await? });
     if user.is_some_and(|u| u.role == "admin") {
         let (done, ai, sources): (bool, Option<String>, i64) = sqlx::query_as(
             "select exists (select 1 from settings where key = 'setup_done'), (select model from ai_providers where is_primary), (select count(*) from sources)")

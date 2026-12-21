@@ -66,6 +66,7 @@ pub fn routes() -> Router<App> {
         .route("/projects/{id}", patch(projects::rename).delete(projects::remove))
         .route("/projects/{id}/move", post(projects::reorder))
         .route("/login", post(people::login))
+        .route("/sso", get(crate::sso::get).put(crate::sso::set).delete(crate::sso::remove))
         .route("/logout", post(people::logout))
         .route("/people", get(people::list).post(people::create))
         .route("/people/{id}", patch(people::update))

@@ -38,3 +38,6 @@
   .deco .corner { top: 12px; right: 12px; }
 }
 .center-link { align-self: center; color: var(--muted); }
+.or { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: 12.5px; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.small { margin: 0; font-size: 12.5px; text-align: center; }
