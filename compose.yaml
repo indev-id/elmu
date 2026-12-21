@@ -3,7 +3,8 @@ name: elmu
 services:
   # Creates a random database password on first start. Nobody has to choose or copy one.
   init:
-    image: elmu:local
+    # The published image, pulled; built from these files when it cannot be pulled, or with --build.
+    image: ${ELMU_IMAGE:-ghcr.io/indev-id/elmu:latest}
     build: .
     command: init
     environment:
@@ -28,7 +29,7 @@ services:
       init: { condition: service_completed_successfully }
 
   elmu:
-    image: elmu:local
+    image: ${ELMU_IMAGE:-ghcr.io/indev-id/elmu:latest}
     restart: unless-stopped
     # Time for running answers to finish before a restart.
     stop_grace_period: 75s

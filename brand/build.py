@@ -35,7 +35,7 @@ footer {{ margin-top: {44 * scale}px; display: flex; align-items: center; gap: {
 </style>
 <div class="logo">{logo}</div>
 <p>Ask your data.</p>
-<footer><span class="indev">{indev}indev<i>.id</i></span><span class="rule"></span><span>From Developer to Developer</span></footer>"""
+<footer><span class="indev">{indev}indev<i>.id</i></span><span class="rule"></span><span>From Community to People</span></footer>"""
 
 
 def draw(path, width, height, html):

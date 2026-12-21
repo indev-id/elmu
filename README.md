@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/indev-id/elmu"><img src="brand/banner.png" alt="Elmu by Indev. Ask your data. From Developer to Developer." width="100%"></a>
+  <a href="https://github.com/indev-id/elmu"><img src="brand/banner.png" alt="Elmu by Indev. Ask your data. From Community to People." width="100%"></a>
 </p>
 
 # Elmu
@@ -24,34 +24,33 @@ Elmu is a self-hosted AI assistant that answers questions about your organisatio
 
 You need Docker, and a key for one of the AI services above or a model running in Ollama.
 
-1. Download and start Elmu:
+1. Install and start Elmu with one command:
 
    ```bash
-   git clone https://github.com/indev-id/elmu.git && cd elmu
-   docker compose up -d --build
+   curl -fsSL https://raw.githubusercontent.com/indev-id/elmu/main/install.sh | sh
    ```
 
-   The first start builds Elmu, which takes about 15 minutes: it compiles DuckDB, the engine for data files. Each build job needs about 1 GB of memory, so with less than 8 GB for Docker, build with fewer jobs first: `docker compose build --build-arg JOBS=2`.
+   It checks Docker, puts Elmu's files in `~/elmu`, starts it with safe defaults (its own database, random passwords, reachable only from this machine) and prints a setup link. The link holds a one-time code, so only someone who can run Docker here can create the first admin. To start the demo shop as well, put `ELMU_DEMO=1` before `sh`. The script's first lines list its other settings.
 
-2. Get the setup link:
+2. Open the link and follow the steps: your account, a name for your workspace, the AI model, and a first source. To ask questions straight away, choose **Try the sample company**: a made-up coffee company with products, customers, staff and a year of orders. Names, contact details and pay come back masked, as they would for real data.
 
-   ```bash
-   docker compose logs elmu | grep setup
-   ```
+3. Ask something, such as *Which products sold best last month, and through which channel?*
 
-   The link holds a one-time code, so only someone who can read the log can create the first admin.
+To update, run the same command again; your data stays in Docker volumes (see [Back up](#back-up)). Elmu listens only on this machine, at http://localhost:3568. To reach it from other machines, set `ELMU_PUBLIC_URL` and `ELMU_BIND` in `~/elmu/.env` as [.env.example](.env.example) explains, put it behind a reverse proxy with https, and run the command again.
 
-3. Open the link and follow the steps: your account, a name for your workspace, the AI model, and a first source. To ask questions straight away, choose **Try the sample company**: a made-up coffee company with products, customers, staff and a year of orders. Names, contact details and pay come back masked, as they would for real data.
+### From source
 
-4. Ask something, such as *Which products sold best last month, and through which channel?*
+```bash
+git clone https://github.com/indev-id/elmu.git && cd elmu
+docker compose up -d --build
+docker compose logs elmu | grep setup
+```
 
-Elmu listens only on this machine, at http://localhost:3568. To reach it from other machines, set `ELMU_PUBLIC_URL` and `ELMU_BIND` as [.env.example](.env.example) explains, and put it behind a reverse proxy with https.
-
-To update later, run `git pull && docker compose up -d --build`. Your data stays in Docker volumes; see [Back up](#back-up).
+Building takes about 15 minutes, as it compiles DuckDB, the engine for data files. Each build job needs about 1 GB of memory, so with less than 8 GB for Docker, build with fewer jobs first: `docker compose build --build-arg JOBS=2`.
 
 ## Try it with a sample database
 
-Elmu can add a small made-up coffee company by itself. To try real connections instead, start the demo shop, Trailhead Outfitters:
+Elmu can add a small made-up coffee company by itself. To try real connections instead, start the demo shop, Trailhead Outfitters, from Elmu's folder (`~/elmu` with the installer):
 
 ```sh
 docker compose --profile demo up -d
