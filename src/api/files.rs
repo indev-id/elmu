@@ -13,7 +13,7 @@ pub async fn upload(State(app): State<App>, u: User, headers: HeaderMap, body: B
     let name: String = unescape(raw).chars().filter(|c| !c.is_control()).take(160).collect::<String>().trim().to_string();
     let name = if name.is_empty() { "file".to_string() } else { name };
     let size = body.len() as i32;
-    let read = { let (n, b) = (name.clone(), body.clone()); tokio::task::spawn_blocking(move || files::read(&n, &b)).await.map_err(AppError::internal)? };
+    let read = files::read(&name, &body).await;
     let id = Uuid::new_v4();
     let out = match read.map_err(AppError::bad)? {
         Upload::Image { mime } => {

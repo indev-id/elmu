@@ -13,10 +13,10 @@ pub async fn has_admin(db: impl PgExecutor<'_>) -> Result<bool> {
 pub async fn status(State(app): State<App>, user: Result<User>) -> Result<Json<Value>> {
     // Signed out is a normal state here; a broken database is not.
     let user = match user { Ok(u) => Some(u), Err(e) if e.0 == StatusCode::UNAUTHORIZED => None, Err(e) => return Err(e) };
-    let space = workspace(&app).await?;
+    let (has_admin, space): (bool, Option<Value>) = sqlx::query_as("select exists (select 1 from users where role = 'admin'), (select value from settings where key = 'workspace')").fetch_one(&app.db).await?;
     // The name only, so the sign-in page can say where it leads.
     // Where Elmu's source code is, as its licence asks: from Cargo.toml, so a changed copy points to its own.
-    let mut out = json!({ "has_admin": has_admin(&app.db).await?, "user": user, "workspace": space.as_ref().map(|w| &w["name"]),
+    let mut out = json!({ "has_admin": has_admin, "user": user, "workspace": space.as_ref().map(|w| &w["name"]),
         "source": { "url": env!("CARGO_PKG_REPOSITORY"), "version": env!("CARGO_PKG_VERSION") }, "sso": crate::sso::public(&app).await? });
     if user.is_some_and(|u| u.role == "admin") {
         let (done, ai, sources): (bool, Option<String>, i64) = sqlx::query_as(
@@ -25,6 +25,11 @@ pub async fn status(State(app): State<App>, user: Result<User>) -> Result<Json<V
         out["setup"] = json!({ "done": done, "ai": ai, "sources": sources });
     }
     Ok(Json(out))
+}
+
+/// What only the server's environment sets, shown under Settings so an admin knows where it comes from.
+pub async fn server(State(app): State<App>, _: Admin) -> Result<Json<Value>> {
+    Ok(Json(json!({ "public_url": app.public_url, "version": env!("CARGO_PKG_VERSION"), "behind_proxy": crate::embed::behind_proxy() })))
 }
 
 pub async fn workspace(app: &App) -> Result<Option<Value>> {

@@ -1,6 +1,8 @@
 /* Signing in, setup and choosing a password. Class names here are local to these files; shared ones are written :global(). */
 .split { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: var(--bg); }
 .split.onboard { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+.split > main > :global(.copyright) { width: min(380px, 100%); margin: 0 auto; }
+.onboard > main > :global(.copyright) { width: min(560px, 100%); }
 .split > main { min-width: 0; display: flex; flex-direction: column; gap: 20px; padding: 28px clamp(20px, 5vw, 72px); }
 .onboard :global(.column) { width: min(560px, 100%); }
 .onboard :global(.lead) h1 { font-size: clamp(24px, 2.4vw, 30px); }
@@ -24,9 +26,9 @@
 .howto li::before { counter-increment: s; content: counter(s); width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--tint); color: var(--violet); font-size: 12px; font-weight: 600; }
 .howto b, .howto span { display: block; }
 .howto span { color: var(--muted); }
-.cmd { margin: 0; white-space: pre-wrap; word-break: break-all; background: var(--bg); }
+
 .corner { position: absolute; z-index: 2; top: 14px; right: 14px; }
-.brands { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.brands { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 .brands :global(.pick) { align-items: center; padding: 9px 10px; }
 .brands :global(.pick) span { min-width: 0; }
 .brands :global(.pick) svg { margin: 0; color: inherit; }

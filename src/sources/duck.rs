@@ -19,13 +19,13 @@ const MAX_COLUMNS: usize = 300;
 const THREADS: i64 = 4;
 
 /// How much memory one query or load may use before DuckDB writes to disk or stops.
-fn memory() -> String { std::env::var("ELMU_FILES_MEMORY").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "2GB".into()) }
+fn memory() -> String { format!("{}GB", crate::limits::now().files_memory_gb) }
 
-/// How long a question on files may take, its wait for a turn included: `ELMU_FILES_QUERY_SECONDS`, 120 unless
-/// set. Longer than for databases, as the copy is Elmu's own: a long question slows no one's database, and
+/// How long a question on files may take, its wait for a turn included: set under Settings, 120 seconds unless
+/// changed. Longer than for databases, as the copy is Elmu's own: a long question slows no one's database, and
 /// several large ones at once share the machine instead of failing.
 pub fn query_seconds() -> u64 {
-    std::env::var("ELMU_FILES_QUERY_SECONDS").ok().and_then(|s| s.trim().parse::<u64>().ok()).filter(|s| *s > 0).unwrap_or(120).clamp(10, 3_600)
+    crate::limits::now().files_query_seconds as u64
 }
 fn too_long() -> AppError { AppError::bad(format!("The question took longer than {} seconds, so it was stopped.", query_seconds())) }
 

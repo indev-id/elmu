@@ -52,3 +52,60 @@ test('another open window hears about a new chat at once', async ({ page, contex
   await expect(other.getByRole('navigation').getByText('Where are our stores?')).toBeVisible({ timeout: 4000 })
   await other.close()
 })
+
+test('a question that did not get through stays, and can be sent again', async ({ page }) => {
+  await page.goto('/')
+  await page.route('**/api/chats/ask', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Elmu is restarting. Ask again in a minute."}' }))
+  await ask(page, 'How many stores do we have?')
+  await expect(page.getByText('Elmu is restarting. Ask again in a minute.')).toBeVisible()
+  await expect(page.locator('main').getByText('How many stores do we have?')).toBeVisible()
+  await page.unroute('**/api/chats/ask')
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByText('4 stores')).toBeVisible()
+  await expect(page.locator('main').getByText('How many stores do we have?')).toHaveCount(1)
+  await expect(page).toHaveURL(/\/chat\//)
+  // The same in a chat that has answers already.
+  await page.route('**/api/chats/ask', (r) => r.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"Too many questions at once."}' }))
+  await ask(page, 'And how many stores do we have now?')
+  await expect(page.getByText('Too many questions at once.')).toBeVisible()
+  await page.unroute('**/api/chats/ask')
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByText('Too many questions at once.')).toHaveCount(0)
+  await expect(page.getByText('4 stores')).toHaveCount(2)
+})
+
+test('words typed while a new chat gets its first answer are kept', async ({ page }) => {
+  await page.goto('/')
+  // Holds the question back, so there is time to type before the chat has an address of its own.
+  let let_go = () => {}
+  const held = new Promise<void>((r) => { let_go = r })
+  await page.route('**/api/chats/ask', async (r) => { await held; await r.continue() })
+  await ask(page, 'How many stores do we have?')
+  const box = page.getByRole('textbox', { name: 'Ask a question' })
+  await box.click()
+  await page.keyboard.type('And which one is')
+  let_go()
+  await expect(page).toHaveURL(/\/chat\//)
+  await expect(page.getByText('4 stores')).toBeVisible()
+  await expect(box).toHaveText('And which one is')
+})
+
+test('an answer that finishes just as its chat is opened is shown, not reported as a problem', async ({ page }) => {
+  await page.goto('/')
+  await ask(page, 'How many stores do we have?')
+  await expect(page.getByText('4 stores')).toBeVisible()
+  await expect(page).toHaveURL(/\/chat\//)
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  // The page is told the answer is still being written, as it was a moment ago.
+  let told = 0
+  await page.route(/\/api\/chats\/[0-9a-f-]{36}$/, async (r) => {
+    const res = await r.fetch()
+    if (told++) return r.fulfill({ response: res })
+    const c = await res.json()
+    await r.fulfill({ response: res, json: { ...c, running: true, messages: c.messages.slice(0, -1) } })
+  })
+  await page.reload()
+  await expect(page.getByText('4 stores')).toHaveCount(1)
+  await expect(page.getByText('Something went wrong')).toHaveCount(0)
+  expect(told).toBe(2)
+})

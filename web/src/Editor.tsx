@@ -108,7 +108,7 @@ export function Editor({ handle, placeholder, onSend, onChange, onFiles, label }
   }
 
   return <div ref={box} className={`${css.editor} blank`} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label={label}
-    data-placeholder={placeholder} spellCheck onKeyDown={keys} onPaste={paste} onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); onFiles([...e.dataTransfer.files]) } }} />
+    data-placeholder={placeholder} spellCheck onKeyDown={keys} onPaste={paste} />
 }
 
 // ---- Where the caret is

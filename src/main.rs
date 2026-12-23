@@ -1,6 +1,7 @@
 mod ai;
 mod api;
 mod auth;
+mod brand;
 mod chat;
 mod config;
 mod crypto;
@@ -9,7 +10,9 @@ mod embed;
 mod error;
 mod files;
 mod housekeeping;
+mod limits;
 mod llm;
+mod mail;
 mod mcp;
 mod search;
 mod sources;
@@ -43,8 +46,14 @@ pub type App = Arc<AppState>;
 #[global_allocator]
 static MEMORY: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+fn main() -> ExitCode {
+    // Reads one document in a process of its own. It starts before anything else is loaded.
+    if std::env::args().nth(1).as_deref() == Some(files::APART) { return files::apart(); }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn run() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("ELMU_LOG").unwrap_or_else(|_| "elmu=info,warn,sqlx::postgres::notice=off".into()))
         .with_target(false).init();
@@ -111,6 +120,7 @@ async fn serve() -> Result<(), String> {
         .connect_with(cfg.db.clone()).await.map_err(|e| format!("cannot reach Elmu's database: {e}"))?;
     sqlx::migrate!().run(&db).await.map_err(|e| format!("database migration: {e}"))?;
     api::chats::recover(&db).await.map_err(|e| format!("recovering answers: {}", e.1))?;
+    api::saved::recover(&db).await.map_err(|e| format!("recovering schedules: {}", e.1))?;
     let http = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none())
@@ -126,7 +136,9 @@ async fn serve() -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await.map_err(|e| format!("{}: {e}", cfg.listen))?;
     tracing::info!("listening on {}", cfg.listen);
     let closing = app.clone();
-    housekeeping::start(app.clone(), housekeeping::Keep::from_env());
+    limits::load(&app).await.map_err(|e| format!("reading settings: {}", e.1))?;
+    brand::load(&app).await.map_err(|e| format!("reading settings: {}", e.1))?;
+    housekeeping::start(app.clone());
     // When a file source's copy loads again in the background, its tables follow.
     let following = app.clone();
     sources::files::on_loaded(move |key| {

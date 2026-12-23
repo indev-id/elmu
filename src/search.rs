@@ -166,7 +166,7 @@ fn clean_url(u: &str) -> std::result::Result<String, String> {
 
 /// Whether the admin allows this address.
 pub fn allowed(sites: Sites, domains: &[String], url: &str) -> bool {
-    let Some(host) = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_lowercase)) else { return false };
+    let Some(host) = Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_lowercase())) else { return false };
     let listed = domains.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")));
     match sites { Sites::Any => true, Sites::Only => listed, Sites::Except => !listed }
 }

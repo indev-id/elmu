@@ -28,6 +28,15 @@ services:
     command: [node, /standin-sso.mjs]
     volumes: ["./standin-sso.mjs:/standin-sso.mjs:ro"]
 
+  # Catches every email, so a test can read it.
+  mail:
+    image: axllent/mailpit:latest
+
+  # Stands in for Google's BigQuery.
+  bigquery:
+    image: ghcr.io/goccy/bigquery-emulator:latest
+    command: --project=demo --dataset=shop --port=9050
+
   # Another company's website that embeds the chat. Two names, one allowed and one not.
   site:
     image: python:3-alpine
@@ -42,6 +51,7 @@ services:
       ELMU_DATABASE_URL: postgres://elmu:e2e-only@db/elmu
       ELMU_PUBLIC_URL: http://elmu:3568
       ELMU_SETUP_CODE: e2e-setup-code-0123456789
+      BIGQUERY_EMULATOR_HOST: bigquery:9050
     tmpfs: ["/data:uid=10001,gid=10001"]
     depends_on:
       db: { condition: service_healthy }
@@ -49,6 +59,8 @@ services:
       ai: { condition: service_started }
       site: { condition: service_started }
       sso: { condition: service_started }
+      mail: { condition: service_started }
+      bigquery: { condition: service_started }
 
   tests:
     image: mcr.microsoft.com/playwright:v1.66.0-noble

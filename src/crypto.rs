@@ -4,14 +4,15 @@ use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::{Aead, Payload}};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write, path::Path};
+use std::{fs, io::Write, path::Path, sync::LazyLock};
+use tokio::sync::Semaphore;
 
 type Res<T> = Result<T, String>;
 
-pub struct Vault(XChaCha20Poly1305);
+pub struct Vault(XChaCha20Poly1305, [u8; 32]);
 
 impl Vault {
-    pub fn new(key: &[u8; 32]) -> Self { Self(XChaCha20Poly1305::new(key.into())) }
+    pub fn new(key: &[u8; 32]) -> Self { Self(XChaCha20Poly1305::new(key.into()), Sha256::new().chain_update(b"elmu marker").chain_update(key).finalize().into()) }
 
     /// Uses `ELMU_SECRET_KEY` (base64, 32 bytes) or a key file that is created on first start.
     pub fn load(env_key: Option<&str>, dir: &Path) -> Res<Self> {
@@ -21,6 +22,11 @@ impl Vault {
         };
         let bytes = STANDARD.decode(text.trim()).map_err(|_| "the secret key is not valid base64")?;
         Ok(Self::new(&bytes.try_into().map_err(|_| "the secret key must be 32 bytes")?))
+    }
+
+    /// A short word for a name that nobody without the secret key can work out, and that stays the same.
+    pub fn marker(&self, name: &str) -> String {
+        Sha256::new().chain_update(self.1).chain_update(name.as_bytes()).finalize().iter().take(6).map(|b| format!("{b:02x}")).collect()
     }
 
     /// `context` ties the ciphertext to one record, so it cannot be moved to another.
@@ -65,8 +71,13 @@ pub fn digest(s: &str) -> Vec<u8> { Sha256::digest(s.as_bytes()).to_vec() }
 /// Compares secrets in time that does not depend on where they differ.
 pub fn same(a: &[u8], b: &[u8]) -> bool { subtle::ConstantTimeEq::ct_eq(a, b).into() }
 
+/// Each password check takes 19 MB and a whole processor for a moment, and anyone may ask for one by trying to
+/// sign in. Only a few run at once; the rest wait their turn instead of using up the memory.
+static HASHING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(2, 8)));
+
 /// Argon2id is slow on purpose, so it runs off the async threads.
 pub async fn hash_password(pw: String) -> Res<String> {
+    let _turn = HASHING.acquire().await.map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || {
         let salt = SaltString::encode_b64(&random::<16>()).map_err(|e| e.to_string())?;
         Argon2::default().hash_password(pw.as_bytes(), &salt).map(|h| h.to_string()).map_err(|e| e.to_string())
@@ -76,6 +87,7 @@ pub async fn hash_password(pw: String) -> Res<String> {
 /// With no stored hash it still does the work, so timing does not reveal which emails exist.
 pub async fn verify_password(pw: String, stored: Option<String>) -> bool {
     const DUMMY: &str = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let Ok(_turn) = HASHING.acquire().await else { return false };
     tokio::task::spawn_blocking(move || {
         let known = stored.is_some();
         let text = stored.unwrap_or_else(|| DUMMY.into());

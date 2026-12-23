@@ -1,5 +1,5 @@
 /* The Developers page and the page an AI app sends people to. Class names here are local to those pages. */
-.soonword { margin-left: 2px; padding: 1px 6px; border-radius: 6px; background: var(--tint); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; }
+
 .devhero { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 22px 22px 18px; border-radius: 20px; overflow: hidden;
   background: radial-gradient(120% 140% at 100% 0%, light-dark(rgb(255 122 89 / .12), rgb(255 122 89 / .1)), transparent 55%), radial-gradient(120% 140% at 0% 100%, light-dark(rgb(124 77 255 / .12), rgb(124 77 255 / .14)), transparent 60%), var(--soft); }
 .devhero h2 { font-size: 19px; letter-spacing: -.01em; text-wrap: balance; } .devhero :global(.muted) { max-width: 62ch; margin: 0; line-height: 1.55; }
@@ -14,10 +14,9 @@
 .clientpick button:hover { background: var(--tint); color: var(--ink); } .clientpick button[aria-selected='true'] { background: var(--tint); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--s1); }
 .clientpick :global(.logo) { width: 26px; height: 26px; border-radius: 8px; } .clientpick :global(.logo) svg { width: 15px; height: 15px; }
 .appsteps { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 16px; background: var(--soft); }
-.appsteps li { display: flex; gap: 12px; padding: 10px 10px; font-size: 13.5px; line-height: 1.55; } .appsteps li > div { flex: 1; min-width: 0; padding-top: 2px; } .appsteps .snippet { margin-top: 8px; }
+.appsteps li { display: flex; gap: 12px; padding: 10px 10px; font-size: 13.5px; line-height: 1.55; } .appsteps li > div { flex: 1; min-width: 0; padding-top: 2px; } 
 .stepno { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; font-weight: 600; color: var(--violet); }
-.snippet { display: flex; align-items: flex-start; gap: 6px; padding: 4px 4px 4px 12px; border-radius: 11px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
-.snippet pre { flex: 1; min-width: 0; margin: 0; padding: 7px 0; background: none; border-radius: 0; overflow-x: auto; font-size: 12.5px; line-height: 1.5; } .snippet code { white-space: pre; }
+
 .appconns { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 16px; background: var(--soft); }
 .appconn { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 10px; border-radius: 12px; transition: background-color .16s; } .appconn:hover { background: var(--float); }
 .conninfo { min-width: 0; display: flex; flex-direction: column; gap: 2px; } .conninfo b { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; } .conninfo small { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

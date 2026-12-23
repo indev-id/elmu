@@ -283,11 +283,17 @@ impl Drop for Busy { fn drop(&mut self) { lock(&self.0).remove(&self.1); } }
 /// Where a request came from. Behind a reverse proxy set ELMU_TRUST_PROXY=1, so the address the proxy
 /// saw is used; otherwise a visitor could claim any address in a header.
 pub struct ClientIp(pub String);
+
+/// Whether ELMU_TRUST_PROXY says Elmu runs behind a reverse proxy.
+pub fn behind_proxy() -> bool {
+    static TRUST: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("ELMU_TRUST_PROXY").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes")));
+    *TRUST
+}
+
 impl FromRequestParts<App> for ClientIp {
     type Rejection = AppError;
     async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self> {
-        static TRUST: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("ELMU_TRUST_PROXY").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes")));
-        let forwarded = TRUST.then(|| parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string())).flatten();
+        let forwarded = behind_proxy().then(|| parts.headers.get_all("x-forwarded-for").iter().next_back().and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string())).flatten();
         let peer = parts.extensions.get::<axum::extract::ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string());
         let ip = forwarded.filter(|v| !v.is_empty()).or(peer).unwrap_or_else(|| "unknown".into());
         Ok(Self(network(&ip)))

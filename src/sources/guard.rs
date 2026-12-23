@@ -8,11 +8,13 @@
 //!    is what was checked; comments and anything the parser reads differently do not survive.
 //!
 //! The database adds its own locks: a read-only login, a read-only transaction, a time limit and no
-//! default schema, so a table name that slipped through unrewritten would not resolve.
+//! default schema, so a table name that slipped through unrewritten would not resolve. SQL Server always has a
+//! default schema, so there [`cte_order`] makes sure that a name taken for a CTE is one.
 use super::{Kind, Table};
-use sqlparser::ast::{Expr, Function, FunctionArguments, GroupByExpr, Ident, ObjectName, Query, Select, SetExpr, Statement, TableFactor, Value, Visit, Visitor, VisitMut, VisitorMut};
-use sqlparser::dialect::{Dialect, DuckDbDialect, MySqlDialect, PostgreSqlDialect};
+use sqlparser::ast::{AccessExpr, BinaryOperator, Expr, visit_relations, Function, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr, Ident, ObjectName, Query, Select, SelectItem, SetExpr, Statement, TableFactor, Value, Visit, Visitor, VisitMut, VisitorMut};
+use sqlparser::dialect::{BigQueryDialect, Dialect, DuckDbDialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect};
 use sqlparser::parser::Parser;
+use sqlparser::tokenizer::{Token, Tokenizer};
 use std::{collections::HashSet, ops::ControlFlow};
 
 pub const MASK: &str = "[masked]";
@@ -39,6 +41,27 @@ const FUNCTIONS: &[&str] = &[
     "json_extract", "json_unquote", "json_extract_path_text", "jsonb_extract_path_text", "json_array_length", "jsonb_array_length", "json_length", "array_length", "cardinality",
 ];
 
+/// The same for SQL Server's own functions.
+const TSQL: &[&str] = &[
+    "getdate", "getutcdate", "sysdatetime", "sysutcdatetime", "sysdatetimeoffset", "dateadd", "datepart", "datename", "datediff_big", "eomonth", "datefromparts", "datetimefromparts", "datetrunc", "isdate", "switchoffset", "todatetimeoffset",
+    "format", "charindex", "patindex", "stuff", "replicate", "space", "str", "quotename", "translate", "datalength", "unicode", "nchar", "char", "difference", "soundex",
+    "choose", "square", "isnumeric", "count_big", "stdev", "stdevp", "var", "varp", "grouping_id", "checksum_agg", "convert", "try_convert", "try_cast", "parse", "try_parse", "json_value", "json_query", "isjson",
+];
+/// And BigQuery's.
+const BIGQUERY: &[&str] = &[
+    "safe_divide", "safe_cast", "safe_add", "safe_subtract", "safe_multiply", "safe_negate", "ieee_divide", "div", "countif", "logical_and", "logical_or", "approx_quantiles", "approx_top_count", "approx_top_sum", "array_concat_agg",
+    "format_date", "format_datetime", "format_timestamp", "format_time", "parse_date", "parse_datetime", "parse_timestamp", "parse_time", "current_datetime", "date_from_unix_date", "unix_date", "unix_seconds", "unix_millis", "unix_micros", "timestamp_seconds", "timestamp_millis", "timestamp_micros",
+    "timestamp_trunc", "timestamp_diff", "timestamp_add", "timestamp_sub", "datetime_trunc", "datetime_diff", "datetime_add", "datetime_sub", "time_trunc", "time_diff", "time_add", "time_sub", "generate_date_array", "generate_array", "string", "int64", "float64", "bool",
+    "json_value", "json_query", "json_extract_scalar", "json_value_array", "json_query_array", "json_extract_array", "to_json_string", "regexp_contains", "regexp_extract_all", "regexp_instr", "regexp_substr", "split", "array_to_string", "array_reverse", "array_concat", "normalize", "normalize_and_casefold", "contains_substr", "byte_length", "format", "struct", "is_nan", "is_inf", "range_bucket", "farm_fingerprint", "to_hex", "sha256", "offset", "safe_offset", "ordinal", "safe_ordinal",
+];
+/// Functions that make text longer.
+const GROWS: [&str; 5] = ["repeat", "replicate", "space", "lpad", "rpad"];
+const LONGEST: u32 = 1_000;
+
+fn known(kind: Kind, name: &str) -> bool {
+    FUNCTIONS.contains(&name) || (kind == Kind::Sqlserver && TSQL.contains(&name)) || (kind == Kind::Bigquery && BIGQUERY.contains(&name))
+}
+
 type Res<T> = Result<T, String>;
 
 #[cfg(test)]
@@ -56,12 +79,68 @@ pub fn rewrite_among(kind: Kind, sql: &str, allowed: &[Table], others: &[String]
     let mut names = CteNames { kind, names: HashSet::new(), taken };
     if let ControlFlow::Break(e) = query.visit(&mut names) { return Err(e); }
     check.ctes = names.names;
+    if kind == Kind::Sqlserver { cte_order(&query)?; }
     if let ControlFlow::Break(e) = query.visit(&mut check) { return Err(e); }
     if let ControlFlow::Break(e) = VisitMut::visit(&mut query, &mut Replace { check: &check }) { return Err(e); }
 
     let text = query.to_string();
     if parse(kind, &text).ok().as_ref() != Some(&query) { return Err("Elmu could not confirm that this query is safe, so it was not run.".into()); }
+    plain_names(kind, &text)?;
+    no_comments(kind, &text)?;
     Ok(text)
+}
+
+/// SQL Server reads a name as a table in the user's default schema unless a CTE by that name comes before it. So a
+/// WITH may only start the query, and no CTE may use the name of a later one.
+fn cte_order(q: &Query) -> Res<()> {
+    struct Nested(usize);
+    impl Visitor for Nested {
+        type Break = String;
+        fn pre_visit_query(&mut self, q: &Query) -> ControlFlow<String> {
+            self.0 += 1;
+            if self.0 > 1 && q.with.is_some() { return ControlFlow::Break("Put WITH at the very start of the query.".into()); }
+            ControlFlow::Continue(())
+        }
+    }
+    if let ControlFlow::Break(e) = q.visit(&mut Nested(0)) { return Err(e); }
+    let Some(with) = &q.with else { return Ok(()) };
+    let mut seen: Vec<&str> = vec![];
+    for c in &with.cte_tables {
+        let own = c.alias.name.value.as_str();
+        if !own.is_ascii() || seen.iter().any(|s| s.eq_ignore_ascii_case(own)) { return Err(format!("“{own}” cannot be used as a name here.")); }
+        let early = visit_relations(&c.query, |n| match n.0.as_slice() {
+            [one] => match one.as_ident() {
+                Some(i) if i.value != own && !seen.contains(&i.value.as_str()) && with.cte_tables.iter().any(|c| c.alias.name.value == i.value) => ControlFlow::Break(i.value.clone()),
+                _ => ControlFlow::Continue(()),
+            },
+            _ => ControlFlow::Continue(()),
+        });
+        if let ControlFlow::Break(n) = early { return Err(format!("“{n}” is used before it is defined. Put it first.")); }
+        seen.push(own);
+    }
+    Ok(())
+}
+
+/// Quotes inside a quoted name are where the parser and a database could disagree on its end. The names Elmu
+/// knows never have them, so none are let through.
+fn plain_names(kind: Kind, text: &str) -> Res<()> {
+    if !matches!(kind, Kind::Sqlserver | Kind::Bigquery) { return Ok(()); }
+    let d = dialect(kind);
+    let tokens = Tokenizer::new(&*d, text).tokenize().map_err(|e| e.to_string())?;
+    let odd = tokens.iter().any(|t| matches!(t, Token::Word(w) if w.quote_style.is_some() && w.value.contains(['"', '`', '[', ']', '\\', '\n'])));
+    if odd { Err("A name in the query has a quote or bracket in it, which Elmu does not allow.".into()) } else { Ok(()) }
+}
+
+/// A second lock: nothing outside quotes may start a comment, whatever the parser took it for. The database would
+/// skip from there and run something other than what was checked.
+fn no_comments(kind: Kind, text: &str) -> Res<()> {
+    let d = dialect(kind);
+    let bare: String = Tokenizer::new(&*d, text).tokenize().map_err(|e| e.to_string())?.iter().map(|t| match t {
+        Token::Word(w) if w.quote_style.is_some() => "x".to_string(),
+        Token::SingleQuotedString(_) | Token::DoubleQuotedString(_) | Token::NationalStringLiteral(_) => "x".to_string(),
+        t => t.to_string(),
+    }).collect();
+    if bare.contains("--") || bare.contains("/*") { Err("The query uses an operator Elmu does not allow.".into()) } else { Ok(()) }
 }
 
 /// The query behind a table preview.
@@ -71,6 +150,8 @@ fn dialect(kind: Kind) -> Box<dyn Dialect> {
     match kind {
         Kind::Postgres => Box::new(PostgreSqlDialect {}),
         Kind::Mysql => Box::new(MySqlDialect {}),
+        Kind::Sqlserver => Box::new(MsSqlDialect {}),
+        Kind::Bigquery => Box::new(BigQueryDialect {}),
         Kind::Files => Box::new(DuckDbDialect {}),
         Kind::Mongodb => unreachable!("MongoDB queries go through mongo::rewrite"),
     }
@@ -87,28 +168,132 @@ fn parse(kind: Kind, sql: &str) -> Res<Query> {
     }
 }
 
-/// Whether a query only gives totals: its outer SELECT groups rows or adds them up. A widget that may not
-/// show single records only runs these. MongoDB pipelines must group or count.
+/// Adds many rows up into one value that shows none of them. MIN and MAX show one value, which the totals setting allows.
+const TOTALS: &[&str] = &["count", "count_big", "count_if", "countif", "sum", "avg", "min", "max", "median", "total", "favg", "fsum", "approx_count_distinct",
+    "stddev", "stddev_pop", "stddev_samp", "stdev", "stdevp", "variance", "var_pop", "var_samp", "var", "varp", "percentile_cont", "percentile_disc", "quantile_cont", "quantile_disc", "approx_quantile",
+    "corr", "covar_pop", "covar_samp", "regr_slope", "regr_intercept", "regr_r2", "bool_and", "bool_or", "every", "logical_and", "logical_or"];
+
+/// A column that names one record or one person. Grouping by it would list them one by one.
+fn names_one(column: &str) -> bool {
+    let last = column.rsplit('.').next().unwrap_or(column).trim_start_matches('$').to_lowercase();
+    matches!(last.as_str(), "id" | "_id" | "uuid" | "guid" | "rowid" | "ctid") || super::pii::looks_personal(&last)
+}
+
+/// Whether a query only gives totals: everything its outer SELECT shows is a total, or what the rows are grouped by.
+/// A widget that may not show single records only runs these.
 pub fn sums_up(kind: Kind, sql: &str) -> bool {
-    const AGG: [&str; 12] = ["count", "sum", "avg", "min", "max", "median", "stddev", "variance", "percentile_cont", "percentile_disc", "mode", "total"];
     if kind == Kind::Mongodb {
         let Ok(serde_json::Value::Array(stages)) = serde_json::from_str::<serde_json::Value>(sql).map(|v| v.get("pipeline").cloned().unwrap_or(v)) else { return false };
-        return stages.iter().any(|s| ["$group", "$count", "$bucket", "$bucketAuto", "$sortByCount"].iter().any(|k| s.get(*k).is_some()));
+        return stages_sum_up(&stages);
     }
     let Ok(q) = parse(kind, sql) else { return false };
     let SetExpr::Select(s) = q.body.as_ref() else { return false };
-    let grouped = match &s.group_by { GroupByExpr::Expressions(e, _) => !e.is_empty(), GroupByExpr::All(_) => true };
-    grouped || s.projection.iter().any(|p| {
-        let t = p.to_string().to_lowercase();
-        AGG.iter().any(|f| t.match_indices(f).any(|(i, _)| t[i + f.len()..].trim_start().starts_with('(') && !t[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_')))
-    })
+    let GroupByExpr::Expressions(by, more) = &s.group_by else { return false };
+    if !more.is_empty() { return false; }
+    let mut shown: Vec<(Option<&str>, &Expr)> = vec![];
+    for p in &s.projection {
+        match p { SelectItem::UnnamedExpr(e) => shown.push((None, e)), SelectItem::ExprWithAlias { expr, alias } => shown.push((Some(&alias.value), expr)), _ => return false }
+    }
+    // GROUP BY may point at a shown column by its place or its new name.
+    let mut keys: Vec<&Expr> = vec![];
+    for k in by {
+        let named = match k {
+            Expr::Value(v) => match v.to_string().parse::<usize>().ok().and_then(|n| shown.get(n.wrapping_sub(1))) { Some((_, e)) => Some(*e), None => return false },
+            Expr::Identifier(i) => shown.iter().find(|(a, _)| a.is_some_and(|a| a.eq_ignore_ascii_case(&i.value))).map(|(_, e)| *e),
+            _ => None,
+        };
+        keys.push(k);
+        keys.extend(named);
+    }
+    struct Names;
+    impl Visitor for Names {
+        type Break = ();
+        fn pre_visit_expr(&mut self, e: &Expr) -> ControlFlow<()> {
+            let one = match e { Expr::Identifier(i) => names_one(&i.value), Expr::CompoundIdentifier(p) => p.last().is_some_and(|i| names_one(&i.value)), Expr::Subquery(_) => true, _ => false };
+            if one { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+        }
+    }
+    if keys.iter().any(|k| k.visit(&mut Names).is_break()) { return false; }
+    // Names are compared without their table, and in any case, as "o.Region" and "region" are the same column here.
+    fn plain(e: &Expr) -> String { match e { Expr::CompoundIdentifier(p) if p.len() == 2 => p[1].value.to_lowercase(), Expr::Identifier(i) => i.value.to_lowercase(), e => e.to_string().to_lowercase() } }
+    let keys: Vec<String> = keys.into_iter().map(plain).collect();
+    // Takes totals and keys out of what is shown. Nothing left may read a column.
+    struct Out<'a>(&'a [String]);
+    impl VisitorMut for Out<'_> {
+        type Break = ();
+        fn pre_visit_expr(&mut self, e: &mut Expr) -> ControlFlow<()> {
+            let total = matches!(e, Expr::Function(f) if f.over.is_none() && TOTALS.contains(&f.name.to_string().to_lowercase().as_str()));
+            if total || self.0.contains(&plain(e)) { *e = Expr::Value(Value::Null.into()); return ControlFlow::Continue(()); }
+            match e {
+                Expr::Identifier(_) | Expr::CompoundIdentifier(_) | Expr::CompoundFieldAccess { .. } | Expr::Subquery(_) | Expr::Exists { .. } | Expr::InSubquery { .. } | Expr::Wildcard(_) | Expr::QualifiedWildcard(..) => ControlFlow::Break(()),
+                Expr::Function(f) if f.over.is_some() || matches!(&f.args, FunctionArguments::List(l) if l.args.iter().any(|a| matches!(a, FunctionArg::Unnamed(FunctionArgExpr::Wildcard | FunctionArgExpr::QualifiedWildcard(_))))) => ControlFlow::Break(()),
+                _ => ControlFlow::Continue(()),
+            }
+        }
+    }
+    let mut total = !by.is_empty();
+    for (_, e) in &shown {
+        let mut e = (*e).clone();
+        let before = e.clone();
+        if VisitMut::visit(&mut e, &mut Out(&keys)).is_break() { return false; }
+        total |= e != before;
+    }
+    // Without groups or totals, only fixed values are shown, once for every row.
+    total
 }
 
-fn quote(kind: Kind) -> char { if kind == Kind::Mysql { '`' } else { '"' } }
+/// The same for MongoDB: once a stage has grouped or counted, nothing after it may bring records back.
+fn stages_sum_up(stages: &[serde_json::Value]) -> bool {
+    use serde_json::Value as J;
+    fn whole(v: &J) -> bool {
+        match v {
+            J::String(s) => s.starts_with("$$ROOT") || s.starts_with("$$CURRENT"),
+            J::Array(a) => a.iter().any(whole),
+            J::Object(m) => m.values().any(whole),
+            _ => false,
+        }
+    }
+    fn keyed(v: &J) -> bool {
+        match v { J::String(s) => s.starts_with('$') && names_one(s), J::Array(a) => a.iter().any(keyed), J::Object(m) => m.values().any(keyed), _ => false }
+    }
+    fn adds(m: &serde_json::Map<String, J>) -> bool {
+        m.values().all(|v| v.as_object().is_some_and(|o| o.len() == 1 && o.keys().all(|k| ["$sum", "$avg", "$min", "$max", "$count", "$stdDevPop", "$stdDevSamp", "$median", "$percentile"].contains(&k.as_str()))))
+    }
+    let mut done = false;
+    for s in stages {
+        let Some((name, body)) = s.as_object().and_then(|m| m.iter().next()) else { return false };
+        let ok = match name.as_str() {
+            "$count" => { done = true; true }
+            "$sortByCount" => { let ok = (done || !keyed(body)) && !whole(body); done = true; ok }
+            "$group" => {
+                let was = done;
+                done = true;
+                let Some(mut m) = body.as_object().cloned() else { return false };
+                let key = m.remove("_id").unwrap_or(J::Null);
+                (was || !keyed(&key)) && !whole(body) && adds(&m)
+            }
+            "$bucket" | "$bucketAuto" => { let was = done; done = true; (was || !keyed(&body["groupBy"])) && !whole(body) && body.get("output").is_none_or(|o| o.as_object().is_some_and(adds)) }
+            "$facet" => {
+                let all = body.as_object().is_some_and(|m| !m.is_empty() && m.values().all(|p| p.as_array().is_some_and(|p| done || stages_sum_up(p))));
+                done = true;
+                all
+            }
+            "$lookup" | "$unionWith" => !done,
+            _ => true,
+        };
+        if !ok { return false; }
+    }
+    done
+}
+
+fn quote(kind: Kind) -> char { if matches!(kind, Kind::Mysql | Kind::Bigquery) { '`' } else { '"' } }
 fn quoted(kind: Kind, s: &str) -> String { format!("{0}{s}{0}", quote(kind)) }
 /// Files live in one DuckDB file, where a schema in front would name another database.
 fn full_name(kind: Kind, t: &Table) -> String {
-    if kind == Kind::Files { quoted(kind, &t.name) } else { format!("{}.{}", quoted(kind, &t.schema), quoted(kind, &t.name)) }
+    if kind == Kind::Files { quoted(kind, &t.name) }
+    // A BigQuery dataset may have its project in front.
+    else if kind == Kind::Bigquery && let Some((project, set)) = t.schema.rsplit_once('.') { [project, set, &t.name].map(|p| quoted(kind, p)).join(".") }
+    else { format!("{}.{}", quoted(kind, &t.schema), quoted(kind, &t.name)) }
 }
 
 /// The name as the database will read it. Tables made from files always have lower-case names.
@@ -141,11 +326,13 @@ impl Check<'_> {
     /// `None` means a name defined by the query itself.
     fn table(&self, n: &ObjectName) -> Res<Option<&Table>> {
         let p = parts(self.kind, n)?;
-        let same = |a: &str, b: &str| a == b;
+        // SQL Server mostly ignores case in names. What runs is the name Elmu knows, not the one that was written.
+        let same = |a: &str, b: &str| if self.kind == Kind::Sqlserver { a.eq_ignore_ascii_case(b) } else { a == b };
         let found: Vec<&Table> = match p.as_slice() {
             [t] if self.ctes.contains(t) => return Ok(None),
             [t] => self.allowed.iter().filter(|x| same(&x.name, t)).collect(),
             [s, t] => self.allowed.iter().filter(|x| same(&x.schema, s) && same(&x.name, t)).collect(),
+            [p, s, t] if self.kind == Kind::Bigquery => self.allowed.iter().filter(|x| x.schema == format!("{p}.{s}") && same(&x.name, t)).collect(),
             _ => vec![],
         };
         match found.as_slice() {
@@ -160,14 +347,31 @@ impl Check<'_> {
             [one] => one.to_lowercase(),
             _ => return Err(format!("The function “{}” is not allowed.", f.name)),
         };
-        if !FUNCTIONS.contains(&name.as_str()) { return Err(format!("The function “{name}” is not allowed.")); }
+        if !known(self.kind, &name) { return Err(format!("The function “{name}” is not allowed.")); }
+        if GROWS.contains(&name.as_str()) { self.grows(&name, f)?; }
         if !matches!(f.parameters, FunctionArguments::None) || f.uses_odbc_syntax { return Err(format!("“{name}” is written in a form Elmu does not allow.")); }
+        Ok(())
+    }
+
+    /// Text can only be made longer by a set, small amount, so one value cannot fill the memory of Elmu or the database.
+    fn grows(&self, name: &str, f: &Function) -> Res<()> {
+        let FunctionArguments::List(l) = &f.args else { return Err(format!("“{name}” needs its values in brackets.")) };
+        let small = l.args.get(if name == "space" { 0 } else { 1 }).is_some_and(|n| n.to_string().parse::<u32>().is_ok_and(|n| n <= LONGEST));
+        if !small { return Err(format!("Give “{name}” a plain number up to {LONGEST} as its length.")); }
+        struct Inside;
+        impl Visitor for Inside {
+            type Break = ();
+            fn pre_visit_expr(&mut self, e: &Expr) -> ControlFlow<()> {
+                if let Expr::Function(f) = e && GROWS.iter().any(|g| f.name.to_string().eq_ignore_ascii_case(g)) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+            }
+        }
+        if l.visit(&mut Inside).is_break() { return Err(format!("“{name}” cannot be used on text that was already repeated or padded.")); }
         Ok(())
     }
 
     fn select(&self, s: &Select) -> Res<()> {
         let odd = s.into.is_some() || !s.lateral_views.is_empty() || s.prewhere.is_some() || s.connect_by.is_some()
-            || s.value_table_mode.is_some() || s.top.is_some() || matches!(&s.group_by, GroupByExpr::All(_));
+            || s.value_table_mode.is_some() || (s.top.is_some() && self.kind != Kind::Sqlserver) || matches!(&s.group_by, GroupByExpr::All(_));
         if odd { Err("The query uses a form Elmu does not allow.".into()) } else { Ok(()) }
     }
 
@@ -201,6 +405,8 @@ impl Visitor for Check<'_> {
         flow(match t {
             TableFactor::Table { args: None, with_hints, version: None, partitions, json_path: None, sample: None, index_hints, with_ordinality: false, .. }
                 if with_hints.is_empty() && partitions.is_empty() && index_hints.is_empty() => Ok(()),
+            // Rows out of an array column. What is inside the brackets is checked like any other expression.
+            TableFactor::UNNEST { with_ordinality: false, .. } if self.kind == Kind::Bigquery => Ok(()),
             TableFactor::Derived { .. } | TableFactor::NestedJoin { .. } => Ok(()),
             _ => Err("Elmu can only read from tables and subqueries.".into()),
         })
@@ -210,6 +416,13 @@ impl Visitor for Check<'_> {
         flow(match e {
             Expr::Function(f) => self.function(f),
             Expr::Identifier(i) if i.value.starts_with('@') => Err("Variables are not allowed.".into()),
+            Expr::CompoundIdentifier(p) if p.first().is_some_and(|i| i.value.starts_with('@')) => Err("Variables are not allowed.".into()),
+            // Postgres takes far more characters for an operator than it uses, and reads a comment inside one.
+            Expr::BinaryOp { op: BinaryOperator::Custom(_) | BinaryOperator::PGCustomBinaryOperator(_), .. } => Err("The query uses an operator Elmu does not allow.".into()),
+            // Postgres runs (x).f as f(x), so a field could be any function at all.
+            Expr::CompoundFieldAccess { access_chain, .. } if self.kind == Kind::Postgres && access_chain.iter().any(|a| matches!(a, AccessExpr::Dot(_))) => Err("Write a field as table.column, without brackets.".into()),
+            // The driver cannot read these types.
+            Expr::Cast { data_type: t, .. } | Expr::Convert { data_type: Some(t), .. } if self.kind == Kind::Sqlserver && ["sql_variant", "hierarchyid", "geography", "geometry"].contains(&t.to_string().to_lowercase().trim_matches(['"', '[', ']'])) => Err(format!("The type {t} is not allowed.")),
             _ => Ok(()),
         })
     }
@@ -218,8 +431,11 @@ impl Visitor for Check<'_> {
     fn pre_visit_value(&mut self, v: &Value) -> ControlFlow<String> {
         flow(match v {
             Value::Number(..) | Value::Boolean(_) | Value::Null => Ok(()),
+            // BigQuery does not read '' as an apostrophe, so text with one must be in double quotes there.
+            Value::SingleQuotedString(s) if self.kind == Kind::Bigquery && s.contains('\'') => Err("Put text that contains an apostrophe in double quotes.".into()),
             Value::SingleQuotedString(s) if !s.contains(['\\', '\0']) => Ok(()),
-            Value::DoubleQuotedString(s) if self.kind == Kind::Mysql && !s.contains(['\\', '\0', '"']) => Ok(()),
+            Value::NationalStringLiteral(s) if self.kind == Kind::Sqlserver && !s.contains(['\\', '\0']) => Ok(()),
+            Value::DoubleQuotedString(s) if matches!(self.kind, Kind::Mysql | Kind::Bigquery) && !s.contains(['\\', '\0', '"']) => Ok(()),
             Value::SingleQuotedString(_) | Value::DoubleQuotedString(_) => Err("Text in a query cannot contain a backslash.".into()),
             _ => Err(format!("The value {v} is written in a form Elmu does not allow.")),
         })
@@ -247,6 +463,7 @@ impl VisitorMut for Replace<'_> {
 fn masked_table(kind: Kind, t: &Table) -> Res<TableFactor> {
     let cols: Vec<String> = t.columns.iter().map(|c| {
         let q = quoted(kind, &c.name);
+        if kind == Kind::Bigquery && c.kind == "TIMESTAMP (partition)" { return format!("_PARTITIONTIME AS {q}"); }
         if c.masked { format!("CASE WHEN {q} IS NULL THEN NULL ELSE '{MASK}' END AS {q}") } else { q }
     }).collect();
     let q = parse(kind, &format!("SELECT * FROM (SELECT {} FROM {}) AS {}", cols.join(", "), full_name(kind, t), quoted(kind, &t.name)))?;
@@ -336,6 +553,32 @@ pub mod tests {
         ] { assert!(my(q).is_err(), "let through: {q} -> {:?}", my(q)); }
     }
 
+    /// Forms the parser and the database read differently, found in a review of this file.
+    #[test]
+    fn hidden_sql_is_refused() {
+        for q in [
+            // Postgres starts a comment here; the parser saw one long operator.
+            "select 1 &/* '*/ 1, 42 as leaked --'", "select 1 ||-- '\n 2, 42 as leaked -- '", "select 1 <-- '\n 2 -- '", "select 1 #/* '*/ 1 --'",
+            // Postgres reads (x).f as f(x), so this calls functions that are not on the list.
+            "select ('data_directory'::text).current_setting", "select ('select 1'::text).ts_stat", "select (name).upper from accounts", "select (total).pg_sleep from orders",
+            "select ((select 'x'::text)).current_setting", "select (array['x'::text])[1].current_setting",
+        ] { assert!(pg(q).is_err(), "let through: {q} -> {:?}", pg(q)); }
+        for q in ["select @@global.secure_file_priv", "select @@session.sql_mode"] { assert!(my(q).is_err(), "let through: {q} -> {:?}", my(q)); }
+        for (k, q) in [(Kind::Files, "select 1 &/* '*/ 1, 42 as leaked --'"), (Kind::Files, "select ('x').getenv()"),
+            (Kind::Sqlserver, "select 1 &/* '*/ 1, 42 as leaked --'"), (Kind::Bigquery, "select 1 |/* '*/ 1, 42 as leaked --'"), (Kind::Mysql, "select 1 |/* '*/ 1, 42 as leaked -- '")] {
+            let out = rewrite(k, q, &tables());
+            assert!(out.as_ref().map_or(true, |t| !t.contains("/*") && !t.contains("--") && !t.contains("getenv")), "let through: {q} -> {out:?}");
+        }
+    }
+
+    #[test]
+    fn text_cannot_grow_without_end() {
+        for q in ["select repeat('█', 20) from orders", "select lpad(name, 10, '0') from accounts"] { assert!(pg(q).is_ok(), "{q}: {:?}", pg(q)); }
+        for q in ["select repeat('x', 1000000000)", "select lpad('x', 5000)", "select repeat('x', id) from orders", "select repeat(repeat('x', 1000), 1000)", "select repeat(upper(lpad('x', 1000)), 1000)"] { assert!(pg(q).is_err(), "let through: {q}"); }
+        assert!(rewrite(Kind::Sqlserver, "select space(100000000)", &tables()).is_err());
+        for q in ["select cast(name as sql_variant) from accounts", "select convert(geography, name) from accounts", "select cast(name as [hierarchyid]) from accounts"] { assert!(rewrite(Kind::Sqlserver, q, &tables()).is_err(), "let through: {q}"); }
+    }
+
     #[test]
     fn files_use_bare_lower_case_names() {
         let q = rewrite(Kind::Files, "select email, count(*) from Accounts group by 1", &tables()).unwrap();
@@ -364,6 +607,15 @@ pub mod tests {
         for q in ["SELECT * FROM orders", "SELECT email, total FROM orders", "SELECT counter FROM t", "SELECT my_sum(x) FROM t", "DELETE FROM t"] { assert!(!sums_up(Kind::Postgres, q), "{q}"); }
         assert!(sums_up(Kind::Mongodb, r#"{"collection": "orders", "pipeline": [{"$group": {"_id": "$state", "n": {"$sum": 1}}}]}"#));
         assert!(!sums_up(Kind::Mongodb, r#"{"collection": "orders", "pipeline": [{"$match": {}}]}"#));
+        for q in ["SELECT date_trunc('month', created_at) AS m, round(sum(total) * 1.1, 2) FROM orders GROUP BY 1 ORDER BY 1", "SELECT o.Region, count(*) FROM orders o GROUP BY region", "SELECT CASE WHEN total > 5 THEN 'big' ELSE 'small' END AS size, count(*) FROM orders GROUP BY size",
+            "WITH m AS (SELECT id, sum(total) AS t FROM orders GROUP BY id) SELECT avg(t), 'all' AS label FROM m", "SELECT count(DISTINCT id), sum(total) / nullif(count(*), 0) FROM orders", "SELECT region FROM orders GROUP BY region HAVING count(*) > 3"] { assert!(sums_up(Kind::Postgres, q), "{q}"); }
+        for q in ["SELECT name, sum(total) OVER (PARTITION BY id) FROM orders", "SELECT name, 'count(' FROM orders", "SELECT name, (SELECT count(*) FROM orders) FROM accounts", "SELECT id, sum(total) FROM orders GROUP BY id", "SELECT id AS x, sum(total) FROM orders GROUP BY x",
+            "SELECT id, sum(total) FROM orders GROUP BY 1", "SELECT email, count(*) FROM accounts GROUP BY email", "SELECT string_agg(name, ',') FROM accounts", "SELECT array_agg(name), count(*) FROM accounts", "SELECT 1 FROM orders", "SELECT count(*), name FROM orders", "SELECT *, count(*) FROM orders GROUP BY region",
+            "SELECT count(*) FROM orders UNION ALL SELECT name FROM accounts", "SELECT region, count(*) FROM orders GROUP BY region, (SELECT 1)"] { assert!(!sums_up(Kind::Postgres, q), "{q}"); }
+        let mongo = |p: &str| sums_up(Kind::Mongodb, &format!(r#"{{"collection": "orders", "pipeline": {p}}}"#));
+        for p in [r#"[{"$group": {"_id": {"s": "$state"}, "n": {"$sum": 1}}}, {"$sort": {"n": -1}}, {"$group": {"_id": "$_id", "n": {"$max": "$n"}}}]"#, r#"[{"$facet": {"a": [{"$count": "n"}]}}]"#, r#"[{"$sortByCount": "$state"}]"#, r#"[{"$group": {"_id": null, "n": {"$avg": "$total"}}}]"#] { assert!(mongo(p), "{p}"); }
+        for p in [r#"[{"$group": {"_id": "$_id", "n": {"$sum": 1}}}]"#, r#"[{"$group": {"_id": "$state", "all": {"$push": "$$ROOT"}}}]"#, r#"[{"$group": {"_id": "$state", "one": {"$first": "$total"}}}]"#, r#"[{"$group": {"_id": "$$ROOT"}}]"#, r#"[{"$group": {"_id": "$state", "m": {"$max": "$$ROOT"}}}]"#,
+            r#"[{"$count": "n"}, {"$lookup": {"from": "people", "pipeline": [], "as": "x"}}]"#, r#"[{"$facet": {"a": [{"$count": "n"}], "b": [{"$match": {}}]}}]"#, r#"[{"$sortByCount": "$customer.email"}]"#] { assert!(!mongo(p), "{p}"); }
     }
 
     /// A CTE name only covers its own query. Outside it, the name must not reach a real table unmasked.
@@ -376,5 +628,50 @@ pub mod tests {
         assert!(rewrite_among(Kind::Files, "select * from (with secrets as (select 1) select * from secrets) x, orders", &tables(), &others).is_err());
         assert!(rewrite_among(Kind::Files, "with sqlite_x as (select 1) select * from sqlite_x", &tables(), &others).is_err());
         assert!(rewrite_among(Kind::Files, "with top as (select 1) select * from top", &tables(), &others).is_ok());
+    }
+
+    fn ms(s: &str) -> Res<String> { rewrite(Kind::Sqlserver, s, &tables()) }
+    fn bq(s: &str) -> Res<String> { rewrite(Kind::Bigquery, s, &tables()) }
+
+    #[test]
+    fn sql_server() {
+        assert_eq!(ms("select top 5 a.email from Sales.Accounts a").unwrap(), r#"SELECT TOP 5 a.email FROM (SELECT "id", "name", CASE WHEN "email" IS NULL THEN NULL ELSE '[masked]' END AS "email" FROM "sales"."accounts") AS a"#);
+        for q in [
+            "select top (10) [name], count(*) as n from [sales].[accounts] group by [name] order by n desc", "select year(id) y, sum(total) as t from orders group by year(id)",
+            "with m as (select datefromparts(year(id), month(id), 1) as d, total from orders), s as (select d, sum(total) as t from m group by d) select d, t, lag(t) over (order by d) as was from s",
+            "select convert(varchar(7), id, 120) as m, try_cast(total as decimal(12, 2)) as t from orders where id >= dateadd(month, -3, getdate())",
+            "select name from accounts where name like N'%é%' order by id offset 10 rows fetch next 10 rows only", "select string_agg(name, ', ') within group (order by name) as x from accounts",
+            "with r as (select 1 as n union all select n + 1 from r where n < 5) select n from r", "select case when total > 5 then 'big' else 'small' end as size, isnull(total, 0) as t from orders",
+        ] { assert!(ms(q).is_ok(), "{q}: {:?}", ms(q)); }
+        for q in [
+            "select * from secrets", "select * from dbo.secrets", "select * from shop..secrets", "select * from shop.sales.orders", "select * from sys.objects", "select * from #t", "select @@version", "select @x",
+            "exec xp_cmdshell 'dir'", "select * from openrowset('x', 'y', 'z')", "select * from openquery(s, 'select 1')", "select * into x from orders", "select * from orders with (tablockx)", "select * from orders for json auto",
+            "waitfor delay '0:0:10'", "select 1 waitfor delay '0:0:10'", "select 1; drop table orders", "select object_definition(1)", "select is_srvrolemember('sysadmin')", "select dbo.f(1)", "select * from fn_my_permissions(null, 'SERVER')",
+            "select next value for dbo.s", "select [a]]b] from orders", "select 'x\\' from orders", "select * from string_split('a,b', ',')", "delete top (1) from orders", "merge orders using accounts on 1 = 1 when matched then delete;",
+        ] { assert!(ms(q).is_err(), "let through: {q} -> {:?}", ms(q)); }
+        // SQL Server has a default schema, so a CTE's name must never be read as a table by it.
+        for q in ["with a as (select * from secrets), secrets as (select 1 as x) select * from a", "select * from (with secrets as (select 1 as x) select * from secrets) t, secrets",
+            "with a as (select * from (select * from secrets) t), secrets as (select 1 as x) select * from a", "with secrets as (select 1 as x) select * from Secrets", "with ａ as (select 1 as x) select * from ａ",
+            "with a as (select 1 as x where exists (select 1 from secrets)), secrets as (select 1 as x) select * from a"] { assert!(ms(q).is_err(), "let through: {q} -> {:?}", ms(q)); }
+    }
+
+    #[test]
+    fn bigquery() {
+        assert!(bq("select email from sales.accounts").unwrap().contains("ELSE '[masked]' END AS `email` FROM `sales`.`accounts`) AS `accounts`"));
+        for q in [
+            "select date_trunc(id, month) as m, countif(total > 5) as n, safe_divide(sum(total), count(*)) as a from sales.orders group by m order by m", "select name from `sales.accounts` where name = \"O'Brien\"",
+            "select format_date('%Y-%m', id) as m from sales.orders where id >= date_sub(current_date(), interval 3 month)", "select o.id, i.name from sales.orders as o, unnest(o.total) as i",
+            "select (select max(x) from unnest(total) as x) as m from sales.orders", "select safe_cast(total as numeric) as t, extract(year from id) as y from sales.orders limit 10",
+        ] { assert!(bq(q).is_ok(), "{q}: {:?}", bq(q)); }
+        for q in [
+            "select * from sales.secrets", "select * from other.accounts", "select * from `sales.INFORMATION_SCHEMA.TABLES`", "select * from sales.INFORMATION_SCHEMA.TABLES", "select * from `sales.*`", "select * from `sales.acc*`",
+            "select 'O''Brien' from sales.orders", "select 'a\\' from sales.orders", "select * from external_query('c', 'select 1')", "select session_user()", "select * from ml.predict(model sales.m, table sales.orders)",
+            "create table sales.x as select 1", "select 1; select 2", "declare x int64", "export data options(uri='gs://x') as select 1", "select * from unnest((select array_agg(email) from sales.secrets))", "select net.host('x')", "select \"\"\"x\"\"\"", "select r'x'",
+        ] { assert!(bq(q).is_err(), "let through: {q} -> {:?}", bq(q)); }
+        // A dataset in another project.
+        let far: Vec<Table> = tables().into_iter().map(|t| Table { schema: "my-project.sales".into(), ..t }).collect();
+        let q = rewrite(Kind::Bigquery, "select id from `my-project.sales.orders`", &far).unwrap();
+        assert!(q.contains("FROM `my-project`.`sales`.`orders`"), "{q}");
+        assert!(rewrite(Kind::Bigquery, "select id from `other.sales.orders`", &far).is_err());
     }
 }

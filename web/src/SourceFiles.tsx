@@ -1,3 +1,4 @@
+import { NAME } from './brand'
 import { useEffect, useRef, useState } from 'react'
 import { api, count, type Source } from './api'
 import { Button, Icon, Note, Switch, useAction, useLoad, type IconName } from './ui'
@@ -78,7 +79,7 @@ export function FilesTab({ s, onSaved }: { s: Source; onSaved: () => Promise<unk
     {data?.data && <DataCard d={data.data} active={s.active} />}
     {st && <StatusCard st={st} busy={act.busy} active={s.active} onSync={sync} />}
     <Note>{act.error || error}</Note><Note tone="good">{said}</Note>
-    <Settings s={s} st={st} onSaved={async () => { await onSaved(); await load(); setSaid('Saved. Elmu is checking the files again.') }} />
+    <Settings s={s} st={st} onSaved={async () => { await onSaved(); await load(); setSaid(`Saved. ${NAME} is checking the files again.`) }} />
 
     <section className={css.browser}>
       <div className={css.toolbar}>
@@ -96,7 +97,7 @@ export function FilesTab({ s, onSaved }: { s: Source; onSaved: () => Promise<unk
         <li key={name}><button type="button" onClick={() => setFolder(folder ? `${folder}/${name}` : name)}><Icon name="folder" size={16} /><span>{name}</span><small>{count(n, 'file')}</small></button></li>)}</ul>}
 
       {!data ? <div className={css.loading} aria-busy><i /><i /><i /></div>
-        : data.files.length === 0 ? <p className={css.empty}><Icon name="search" size={18} />{shown || sort ? 'No files match.' : folder ? 'No files in this folder. It may be one Elmu skips.' : st?.files ? 'No files here.' : 'Elmu has not listed any files yet. Check now to list them.'}</p>
+        : data.files.length === 0 ? <p className={css.empty}><Icon name="search" size={18} />{shown || sort ? 'No files match.' : folder ? `No files in this folder. It may be one ${NAME} skips.` : st?.files ? 'No files here.' : `${NAME} has not listed any files yet. Check now to list them.`}</p>
         : <>
           <table className={css.table}>
             <thead><tr><th>Name</th><th>Size</th><th>Changed</th><th>Status</th></tr></thead>
@@ -131,9 +132,9 @@ function DataCard({ d, active }: { d: Data; active: boolean }) {
     : 'Data files not loaded yet'
   const sub = running ? (d.loaded_at ? 'Questions use the tables loaded before until this is done. You can leave this page.' : 'Questions can use these files once this is done. You can leave this page.')
     : d.error ? d.error
-    : d.loaded_at ? `Last loaded ${ago(d.loaded_at)}. Only tables whose files changed are loaded again. Elmu looks for changes when the source is used, at most every 5 minutes.`
+    : d.loaded_at ? `Last loaded ${ago(d.loaded_at)}. Only tables whose files changed are loaded again. ${NAME} looks for changes when the source is used, at most every 5 minutes.`
     : !active ? 'Nothing is loaded while the source is paused.'
-    : 'Elmu loads them the first time someone asks about this source, or when you check now.'
+    : `${NAME} loads them the first time someone asks about this source, or when you check now.`
   return <div className={`${css.status} ${tone}`}>
     <span className={css.bigicon}><Icon name={running ? 'refresh' : d.error ? 'x' : 'db'} size={22} /></span>
     <div className="grow">
@@ -158,8 +159,8 @@ function StatusCard({ st, busy, active, onSync }: { st: Status; busy: boolean; a
     : `${count(st.read, 'document')} searchable`
   const sub = !active ? 'Nothing is read while the source is paused. What was read from its documents has been removed.'
     : st.state === 'failed' ? st.error ?? ''
-    : running ? 'You can leave this page. Elmu keeps going in the background.'
-    : `Checked ${ago(st.finished) || 'not yet'}. Elmu checks for new and changed files every hour.`
+    : running ? `You can leave this page. ${NAME} keeps going in the background.`
+    : `Checked ${ago(st.finished) || 'not yet'}. ${NAME} checks for new and changed files every hour.`
   return <div className={`${css.status} ${tone}`}>
     <span className={css.bigicon}><Icon name={st.state === 'failed' ? 'x' : running ? 'refresh' : 'file'} size={22} /></span>
     <div className="grow">
@@ -194,10 +195,10 @@ function Settings({ s, st, onSaved }: { s: Source; st?: Status; onSaved: () => P
   ].filter(Boolean).join(' ')
   return <section className={css.settings}>
     <button type="button" className={css.settingshead} aria-expanded={open} onClick={() => setOpen(!open)}>
-      <Icon name="gear" size={16} /><span className="grow"><b>What Elmu reads</b><small>{summary} · {draft.read ? 'documents are searched' : 'documents are only listed'}{draft.read && draft.private ? ', personal details hidden' : ''}</small></span><Icon name="chev" size={14} />
+      <Icon name="gear" size={16} /><span className="grow"><b>What {NAME} reads</b><small>{summary} · {draft.read ? 'documents are searched' : 'documents are only listed'}{draft.read && draft.private ? ', personal details hidden' : ''}</small></span><Icon name="chev" size={14} />
     </button>
     {open && <div className={css.settingsbody}>
-      <Folders label="Only these folders" help="Leave empty to read every folder. Elmu only looks inside these." value={draft.include} onChange={(include) => setDraft({ ...draft, include })} placeholder="e.g. policies" />
+      <Folders label="Only these folders" help={`Leave empty to read every folder. ${NAME} only looks inside these.`} value={draft.include} onChange={(include) => setDraft({ ...draft, include })} placeholder="e.g. policies" />
       <Folders label="Skip these folders" help="Backups, exports and other clutter. Skipped files are not listed or read." value={draft.exclude} onChange={(exclude) => setDraft({ ...draft, exclude })} placeholder="e.g. backups" />
       <div className={css.switches}>
         <Switch on={draft.read} label="Read documents" onChange={(read) => setDraft({ ...draft, read })}>

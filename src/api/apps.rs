@@ -17,6 +17,8 @@ const REFRESH_DAYS: i32 = 60;
 const SCOPE: &str = "elmu";
 /// Apps that registered but nobody approved; past this many in a day, new ones wait.
 const FRESH_CLIENTS: i64 = 500;
+/// Apps one address may add in an hour.
+const REGISTRATIONS: u32 = 30;
 
 pub fn resource(app: &App) -> String { format!("{}/mcp", app.public_url) }
 
@@ -24,7 +26,7 @@ pub fn resource(app: &App) -> String { format!("{}/mcp", app.public_url) }
 
 pub async fn protected_resource(State(app): State<App>) -> Json<Value> {
     Json(json!({ "resource": resource(&app), "authorization_servers": [app.public_url], "scopes_supported": [SCOPE],
-        "bearer_methods_supported": ["header"], "resource_name": "Elmu" }))
+        "bearer_methods_supported": ["header"], "resource_name": crate::brand::name() }))
 }
 
 pub async fn auth_server(State(app): State<App>) -> Json<Value> {
@@ -96,7 +98,9 @@ pub struct Registration {
     #[serde(default)] client_uri: String,
 }
 
-pub async fn register(State(app): State<App>, Json(b): Json<Registration>) -> OResult<(StatusCode, Json<Value>)> {
+pub async fn register(State(app): State<App>, crate::embed::ClientIp(ip): crate::embed::ClientIp, Json(b): Json<Registration>) -> OResult<(StatusCode, Json<Value>)> {
+    // Anyone may register an app, so one address cannot use up the places for everyone.
+    if !app.visitors.allow(&format!("register:{ip}"), REGISTRATIONS, std::time::Duration::from_secs(3600)) { return Err(OAuthError(StatusCode::TOO_MANY_REQUESTS, "temporarily_unavailable", "Too many apps were added from here. Try again in an hour.".into())); }
     if b.redirect_uris.is_empty() || b.redirect_uris.len() > 10 { return Err(OAuthError::bad("invalid_redirect_uri", "Send one to ten redirect_uris.")); }
     if let Some(bad) = b.redirect_uris.iter().find(|u| !redirect_ok(u)) {
         return Err(OAuthError::bad("invalid_redirect_uri", format!("{bad} cannot be used: use https, http on localhost, or the app's own scheme.")));

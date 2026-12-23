@@ -39,6 +39,8 @@ services:
       ELMU_DATABASE_PASSWORD_FILE: /secrets/db
       ELMU_PUBLIC_URL: ${ELMU_PUBLIC_URL:-http://localhost:${ELMU_PORT:-3568}}
       ELMU_SECRET_KEY: ${ELMU_SECRET_KEY:-}
+      # Set to 1 behind a reverse proxy, so limits count each visitor and not the proxy.
+      ELMU_TRUST_PROXY: ${ELMU_TRUST_PROXY:-}
     volumes: ["data:/data", "secrets:/secrets:ro"]
     networks: [internal, default]
     extra_hosts: ["host.docker.internal:host-gateway"]

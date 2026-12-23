@@ -1,3 +1,4 @@
+import { NAME } from './brand'
 import '@fontsource-variable/schibsted-grotesk'
 // Shared styles first, so each page's own module comes after them and wins a tie, as it did inside one file.
 import './styles.css'
@@ -9,7 +10,7 @@ import { ChoosePassword, Forgot, Invite, Login, Reset } from './Login'
 import { listen, stopAll } from './live'
 import { SharedPage } from './Share'
 import { Sidebar } from './Sidebar'
-import { Brand, Icon, Link, Loader, MAC, Note, Skeleton, go, usePath } from './ui'
+import { Brand, Icon, Link, Loader, MAC, Note, Safe, Skeleton, go, usePath } from './ui'
 
 /** Pages that are not the chat load the first time they are opened, so signing in and asking stay quick. */
 function later<M, K extends keyof M>(load: () => Promise<M>, name: K) {
@@ -21,8 +22,11 @@ const Authorize = later(() => import('./Developers'), 'Authorize')
 const Engine = later(() => import('./Engine'), 'Engine')
 const People = later(() => import('./People'), 'People')
 const Account = later(() => import('./People'), 'Account')
+const Settings = later(() => import('./Settings'), 'Settings')
 const Search = later(() => import('./Search'), 'Search')
 const Setup = later(() => import('./Setup'), 'Setup')
+const Saved = later(() => import('./Saved'), 'Saved')
+const Reports = later(() => import('./Reports'), 'Reports')
 const Sources = later(() => import('./Sources'), 'Sources')
 const SourcePage = later(() => import('./Sources'), 'SourcePage')
 const AddSource = later(() => import('./Sources'), 'AddSource')
@@ -42,7 +46,7 @@ function App() {
   if (path === '/reset') return <Reset onDone={async () => { go('/'); await refresh() }} />
   // A shared chat opens on its own page, signed in or not.
   const shared = path.match(/^\/s\/([A-Za-z0-9_-]{20,64})$/)?.[1]
-  if (shared && status.has_admin) return <SharedPage key={`${shared}:${user?.id ?? ''}`} token={shared} workspace={status.workspace} signedIn={!!user} refresh={refresh} />
+  if (shared && status.has_admin) return <SharedPage key={`${shared}:${user?.id ?? ''}`} token={shared} workspace={status.workspace} sso={status.sso} signedIn={!!user} refresh={refresh} />
   if (!status.has_admin || (user && setup && !setup.done)) return <Suspense fallback={<Loader />}><Setup status={status} refresh={refresh} /></Suspense>
   if (!user) return path === '/forgot' ? <Forgot /> : <Login workspace={status.workspace} sso={status.sso} onDone={refresh} />
   // An AI app sent the person here to approve it; once signed in, that comes first.
@@ -65,7 +69,10 @@ function Shell({ user, path, source, signedOut }: { user: User; path: string; so
   const project = library?.projects.find((p) => path === `/project/${p.id}`)
   const page = path === '/people' && admin ? <People me={user} />
     : path === '/account' ? <Account me={user} onChanged={signedOut} />
+    : path === '/saved' && user.role !== 'viewer' ? <Saved />
+    : (path === '/reports' || path.startsWith('/reports/')) && admin ? <Reports path={path} />
     : path === '/engine' && admin ? <Engine />
+    : (path === '/settings' || path.startsWith('/settings/')) && admin ? <Settings path={path} />
     : (path === '/developers' || path.startsWith('/developers/')) && user.role !== 'viewer' ? <Developers me={user} path={path} />
     : (path === '/sources/new' || brand) && admin ? <AddSource key={brand ?? ''} brandId={brand} />
     : id ? <SourcePage id={id} admin={admin} />
@@ -88,13 +95,13 @@ function Shell({ user, path, source, signedOut }: { user: User; path: string; so
   }
   return (
     <div className={slim ? 'shell slim' : 'shell'} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}>
-      <div className="bar"><button className="btn text" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(true)}><Icon name="menu" size={18} /></button><Brand art="logo" label="Elmu" /><Link to="/" className="btn text" aria-label="New chat"><Icon name="plus" size={18} /></Link></div>
+      <div className="bar"><button className="btn text" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(true)}><Icon name="menu" size={18} /></button><Brand art="logo" label={NAME} /><Link to="/" className="btn text" aria-label="New chat"><Icon name="plus" size={18} /></Link></div>
       {open && <div className="shade" onClick={() => setOpen(false)} />}
       <Sidebar user={user} source={source} path={path} chat={chat} library={library} setLibrary={setLibrary} reload={loadChats} open={open} slim={slim} onToggle={toggle} onSearch={() => { setOpen(false); setSearching(true) }} signedOut={signedOut} />
       {searching && <Suspense fallback={null}><Search library={library} onClose={() => setSearching(false)} /></Suspense>}
-      {page ? <main key={path} className="up"><Suspense fallback={<Skeleton kind="page" />}>{page}</Suspense></main> : <ChatPage id={chat} project={project} user={user} onChange={loadChats} />}
+      {page ? <main key={path} className="up"><Safe><Suspense fallback={<Skeleton kind="page" />}>{page}</Suspense></Safe></main> : <ChatPage id={chat} project={project} user={user} onChange={loadChats} />}
     </div>
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<Safe><App /></Safe>)

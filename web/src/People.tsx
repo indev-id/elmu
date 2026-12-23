@@ -1,8 +1,10 @@
+import { NAME } from './brand'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, count, type Invite, type Person, type Role, type SourceRow, type User } from './api'
 import { SourceLogo } from './catalog'
-import { Button, Chip, ConfirmButton, Copy, Field, Icon, Link, Note, Pick, Skeleton, Switch, useAction, useLoad, type IconName } from './ui'
+import { Button, Chip, ConfirmButton, Copy, Field, Icon, Link, Note, Pick, Skeleton, Switch, useAction, useDialog, useLoad, type IconName } from './ui'
 import { CompanySignIn } from './Sso'
+import { SSO_NAMES, SsoLogo } from './ssoBrands'
 import css from './People.module.css'
 
 const ROLES: { role: Role; title: string; sub: string; icon: IconName }[] = [
@@ -104,10 +106,9 @@ function Access({ role, granted, all }: { role: Role; granted: string[]; all: So
 
 /** A panel from the right, over the list, so the list stays in view behind it. */
 export function Drawer({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
-  const box = useRef<HTMLDialogElement>(null)
-  useEffect(() => { box.current?.showModal() }, [])
-  return <dialog ref={box} className={css.drawer} aria-label={label} onClose={onClose} onPointerDown={(e) => { if (e.target === box.current) box.current.close() }}>
-    <button type="button" className={css.drawerx} aria-label="Close" onClick={() => box.current?.close()}><Icon name="x" /></button>
+  const box = useDialog(false, false)
+  return <dialog {...box.bind} className={css.drawer} aria-label={label} onClose={onClose}>
+    <button type="button" className={css.drawerx} aria-label="Close" onClick={box.close}><Icon name="x" /></button>
     <div className={css.drawerbody}>{children}</div>
   </dialog>
 }
@@ -143,6 +144,8 @@ function PersonPanel({ p, me, all, reload }: { p: Person; me: User; all: SourceR
   const [password, setPassword] = useState('')
   const [said, setSaid] = useState('')
   const [pwSaid, setPwSaid] = useState('')
+  // The password just set, shown once, since it cannot be read back.
+  const [made, setMade] = useState('')
   const [reset, setReset] = useState<{ link: string; hours: number }>()
   const act = useAction()
   const pw = useAction()
@@ -150,17 +153,17 @@ function PersonPanel({ p, me, all, reload }: { p: Person; me: User; all: SourceR
   const change = (body: object, done = '') => act.run(async () => { setSaid(''); await api(`/people/${p.id}`, body, 'PATCH'); await reload(); setSaid(done) })
   const pickSources = (v: string[]) => { const was = sources; setSources(v); act.run(async () => { try { await api(`/people/${p.id}`, { sources: v }, 'PATCH'); await reload() } catch (e) { setSources(was); throw e } }) }
   const first = p.name.split(' ')[0]
-  const setPw = (e: FormEvent) => { e.preventDefault(); pw.run(async () => { setPwSaid(''); setReset(undefined); await api(`/people/${p.id}/password`, { password }, 'POST'); setPassword(''); await reload(); setPwSaid(`Password saved. ${first} was signed out everywhere. Send it to them privately: they choose their own after signing in.`) }) }
+  const setPw = (e: FormEvent) => { e.preventDefault(); pw.run(async () => { setPwSaid(''); setMade(''); setReset(undefined); await api(`/people/${p.id}/password`, { password }, 'POST'); setMade(password); setPassword(''); await reload(); setPwSaid(`Password saved. ${first} was signed out everywhere. Send it to them privately: they choose their own after signing in.`) }) }
   return <div className="stack">
     <div className="dhead"><Face name={p.name} /><div className="grow">
       {naming ? <form className="row" onSubmit={(e) => { e.preventDefault(); setNaming(false); if (name.trim() && name.trim() !== p.name) change({ name: name.trim() }) }}>
         <input className={css.nameinput} autoFocus maxLength={80} value={name} aria-label="Name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); setName(p.name); setNaming(false) } }} onBlur={(e) => e.currentTarget.form?.requestSubmit()} />
       </form> : <h2 className="row">{p.name}{mine && <small className="you">You</small>}<button type="button" className="iconbtn" aria-label="Change name" title="Change name" onClick={() => setNaming(true)}><Icon name="pen" size={13} /></button></h2>}
       <p className="muted">{p.email}</p>
-      <p className={css.dmeta}><Status s={p.disabled ? 'off' : 'active'} />{p.sso && <span><Icon name="shield" size={13} />Company sign-in</span>}<span><Icon name="clock" size={13} />{p.last_login_at ? `Signed in ${since(p.last_login_at)}` : 'Has not signed in yet'}</span><span>Joined {day(p.created_at)}</span></p>
+      <p className={css.dmeta}><Status s={p.disabled ? 'off' : 'active'} />{p.sign_ins.map((l) => <span key={l.kind}><SsoLogo kind={l.kind} size={13} />{SSO_NAMES[l.kind]}</span>)}<span><Icon name="clock" size={13} />{p.last_login_at ? `Signed in ${since(p.last_login_at)}` : 'Has not signed in yet'}</span><span>Joined {day(p.created_at)}</span></p>
     </div></div>
     <Note>{act.error}</Note><Note tone="good">{said}</Note>
-    <Section title="Role" sub={mine ? 'You cannot change your own role, so Elmu always keeps an admin.' : undefined}><RolePicker value={p.role} disabled={mine} onPick={(role) => change({ role })} /></Section>
+    <Section title="Role" sub={mine ? `You cannot change your own role, so ${NAME} always keeps an admin.` : undefined}><RolePicker value={p.role} disabled={mine} onPick={(role) => change({ role })} /></Section>
     <Section title="Data sources" sub={p.role === 'member' ? 'What they can ask about. Changes apply to their next question.' : undefined}><SourcePicker role={p.role} value={sources} all={all} onChange={pickSources} /></Section>
     {!p.disabled && !mine && <Section title="Password" sub={!p.password ? `${first} signs in with your company sign-in and has no password here. Set one only if they need another way in.` : p.choose_password ? `${first} is still using a password an admin set. They are asked to choose their own when they sign in.` : 'Set one for them, or make a one-time link so they choose it themselves.'}>
       <form className="stack" onSubmit={setPw}>
@@ -169,14 +172,55 @@ function PersonPanel({ p, me, all, reload }: { p: Person; me: User; all: SourceR
           <Button kind="text" busy={pw.busy} onClick={() => pw.run(async () => { setPwSaid(''); setReset(await api<{ link: string; hours: number }>(`/people/${p.id}/reset`, {})) })}><Icon name="link" size={15} />Make a reset link</Button></div>
       </form>
       <Note>{pw.error}</Note><Note tone="good">{pwSaid}</Note>
+      {made && <div className={`${css.linkbox} up`}><p><b>{first}’s new password.</b> It is shown only now.</p><div className="row"><code className="mono cut">{made}</code><Copy text={made} label="Copy password" /></div></div>}
       {reset && <div className={`${css.linkbox} up`}><p><b>Send {first} this link privately.</b> It works once, for {reset.hours} hours, and older links stop working.</p><div className="row"><code className="mono cut">{reset.link}</code><Copy text={reset.link} label="Copy link" /></div></div>}
     </Section>}
     {mine && <Section title="Password"><p className="muted">Change your own password from <Link to="/account">your account</Link>.</p></Section>}
+    <SignIns p={p} mine={mine} first={first ?? p.name} reload={reload} />
+    <ConnectedApps p={p} first={first ?? p.name} />
     {!mine && <Section title={p.disabled ? 'Turned off' : 'Turn off'} sub={p.disabled ? `${first} cannot sign in. Their chats are kept.` : `${first} is signed out at once and cannot sign in. Their chats are kept, and you can turn them on again.`}>
       <div>{p.disabled ? <Button kind="plain" busy={act.busy} onClick={() => change({ disabled: false }, `${first} can sign in again.`)}>Turn on</Button>
         : <ConfirmButton ask={`Turn off ${first}`} busy={act.busy} onConfirm={() => change({ disabled: true }, `${first} is turned off.`)}>Turn off…</ConfirmButton>}</div>
     </Section>}
   </div>
+}
+
+/** The ways this person signs in, and a way to undo each. */
+function SignIns({ p, mine, first, reload }: { p: Person; mine: boolean; first: string; reload: () => Promise<void> }) {
+  const act = useAction()
+  const [said, setSaid] = useState('')
+  const run = (f: () => Promise<unknown>, done: string) => act.run(async () => { setSaid(''); await f(); await reload(); setSaid(done) })
+  return <Section title="Sign-in" sub={mine ? 'How you sign in.' : `How ${first} signs in. Removing a company account signs ${first} out; signing in with that provider again links whichever account they use, if its email is ${p.email}.`}>
+    <ul className={css.ways} aria-label="Ways to sign in">
+      <li><span className={css.wayicon} aria-hidden><Icon name="lock" size={16} /></span>
+        <span className="grow"><b>Password</b><small>{p.password ? (p.choose_password ? 'Set by an admin. They choose their own at next sign-in.' : 'Has a password here.') : 'No password here.'}</small></span></li>
+      {p.sign_ins.map((l) => <li key={l.kind}><span className={css.wayicon} aria-hidden><SsoLogo kind={l.kind} size={18} /></span>
+        <span className="grow"><b>{SSO_NAMES[l.kind]}</b><small>{l.email} · linked {day(l.created_at)}{l.last_used_at ? ` · last used ${since(l.last_used_at)}` : ''}</small></span>
+        <ConfirmButton ask={mine ? `Remove ${SSO_NAMES[l.kind]}` : `Remove and sign ${first} out`} busy={act.busy}
+          onConfirm={() => run(() => api(`/people/${p.id}/sign-ins/${l.kind}`, undefined, 'DELETE'), `${SSO_NAMES[l.kind]} is no longer linked.`)}>Remove…</ConfirmButton></li>)}
+    </ul>
+    <Note>{act.error}</Note><Note tone="good">{said}</Note>
+    {!mine && !p.disabled && <div><ConfirmButton ask={`Sign ${first} out everywhere`} busy={act.busy}
+      onConfirm={() => run(() => api(`/people/${p.id}/sign-out`, {}), `${first} is signed out on every device, and their connected AI apps have to be approved again. They can sign in again.`)}>Sign out everywhere…</ConfirmButton></div>}
+  </Section>
+}
+
+type Connection = { id: string; app: string; host: string; created_at: string; last_used_at: string | null; person: { id: string } }
+
+/** AI apps this person connected to Elmu, which use their access. */
+function ConnectedApps({ p, first }: { p: Person; first: string }) {
+  const apps = useLoad(() => api<{ connections: Connection[] }>('/apps'), 'apps')
+  const act = useAction()
+  const mine = apps.data?.connections.filter((c) => c.person.id === p.id) ?? []
+  if (!apps.data) return apps.error ? <Section title="Connected apps"><Note>{apps.error}</Note></Section> : null
+  return <Section title="Connected apps" sub={mine.length ? `AI apps ${first} connected. They ask with ${first}’s access. Disconnecting stops them at once.` : undefined}>
+    {mine.length ? <ul className={css.ways} aria-label="Connected apps">{mine.map((c) => <li key={c.id}>
+      <span className={css.wayicon} aria-hidden><Icon name="code" size={16} /></span>
+      <span className="grow"><b>{c.app}</b><small>{c.host} · connected {day(c.created_at)}{c.last_used_at ? ` · last used ${since(c.last_used_at)}` : ''}</small></span>
+      <ConfirmButton ask={`Disconnect ${c.app}`} busy={act.busy} onConfirm={() => act.run(async () => { await api(`/apps/${c.id}`, undefined, 'DELETE'); await apps.load() })}>Disconnect…</ConfirmButton>
+    </li>)}</ul> : <p className="muted">{first} has not connected any AI apps.</p>}
+    <Note>{act.error}</Note>
+  </Section>
 }
 
 function InvitePanel({ i, name, state, days, all, reload, closed }: { i: Invite; name: string; state: State; days: number; all: SourceRow[]; reload: () => Promise<void>; closed: () => void }) {
@@ -192,7 +236,7 @@ function InvitePanel({ i, name, state, days, all, reload, closed }: { i: Invite;
       <p className={css.dmeta}><Status s={state} />{state === 'pending' && <span><Icon name="clock" size={13} />{left === 1 ? 'Link expires tomorrow' : `Link expires in ${left} days`}</span>}
         <span>Invited {since(i.created_at)}{i.invited_by ? ` by ${i.invited_by}` : ''}</span></p></div></div>
     <Note>{act.error}</Note>
-    <Section title="Invite link" sub={state === 'expired' ? `The link has expired, so ${first} cannot join with it. Make a new one and send it again.` : `Elmu cannot send email yet, so send ${first} their link yourself, for example in chat. A new link replaces the old one.`}>
+    <Section title="Invite link" sub={state === 'expired' ? `The link has expired, so ${first} cannot join with it. Make a new one and send it again.` : `${NAME} does not email invites, so send ${first} their link yourself, for example in chat. A new link replaces the old one.`}>
       {link ? <div className={`${css.linkbox} up`}><p><b>Send {first} this link.</b> It works once, for {days} days.</p><div className="row"><code className="mono cut">{link}</code><Copy text={link} label="Copy link" /></div></div>
         : <div className="row"><Button kind={state === 'expired' ? 'primary' : 'plain'} busy={act.busy} onClick={() => act.run(async () => { setLink((await api<{ link: string }>(`/invites/${i.id}/resend`, {})).link); await reload() })}><Icon name="refresh" size={15} />{state === 'expired' ? 'Send a new link' : 'Resend invite'}</Button></div>}
     </Section>
@@ -240,7 +284,7 @@ function InviteDialog({ all, days, onClose, onDone }: { all: SourceRow[]; days: 
     {made ? <div className="stack">
       <div className="confirm-head"><span className={css.okdot} aria-hidden><Icon name="check" size={16} /></span><h2 id="invite-title">{made.mode === 'link' ? (made.links.length === 1 ? 'Invite ready' : `${made.links.length} invites ready`) : 'Account ready'}</h2></div>
       {made.mode === 'link' ? <>
-        <p className="muted">Elmu cannot send email yet, so send each person their link, for example in chat. Each link works once, for {days} days. You can make a new one from their row at any time.</p>
+        <p className="muted">{NAME} does not email invites, so send each person their link, for example in chat. Each link works once, for {days} days. You can make a new one from their row at any time.</p>
         <ul className={css.madelist}>{made.links.map((l) => <li key={l.email}><Face name={l.name} faded /><span className="grow"><b>{l.name}</b><small>{l.email}</small></span><Copy text={l.link} label="Copy link" /></li>)}</ul>
         {made.links.length > 1 && <div><Copy text={all_links} label="Copy all links" /></div>}
       </> : <>

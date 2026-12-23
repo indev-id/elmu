@@ -3,18 +3,9 @@
 use crate::App;
 use std::time::Duration;
 
-/// How long records are kept, in days. Both can be changed with an environment variable.
-pub struct Keep { pub activity_days: i32, pub usage_days: i32 }
-impl Keep {
-    pub fn from_env() -> Self {
-        let days = |k: &str, d: i32| std::env::var(k).ok().and_then(|v| v.trim().parse::<i32>().ok()).filter(|n| *n > 0).unwrap_or(d);
-        Self { activity_days: days("ELMU_KEEP_ACTIVITY_DAYS", 180), usage_days: days("ELMU_KEEP_USAGE_DAYS", 400) }
-    }
-}
-
 const EVERY: Duration = Duration::from_secs(3600);
 
-pub fn start(app: App, keep: Keep) {
+pub fn start(app: App) {
     tokio::spawn(async move {
         crate::docs::reset(&app).await;
         // Connections are swept every minute; the rest once an hour, the first time soon after starting.
@@ -23,16 +14,19 @@ pub fn start(app: App, keep: Keep) {
         loop {
             minute.tick().await;
             crate::sources::sweep();
+            crate::api::saved::tick(&app).await;
             if tokio::time::Instant::now() >= next {
                 next = tokio::time::Instant::now() + EVERY;
-                run(&app, &keep).await;
+                run(&app).await;
             }
         }
     });
 }
 
-pub async fn run(app: &App, keep: &Keep) {
-    let jobs: [(&str, String); 11] = [
+pub async fn run(app: &App) {
+    // How long records are kept, as set under Settings.
+    let keep = crate::limits::now();
+    let jobs: [(&str, String); 12] = [
         ("activity", format!("delete from audit_log where at < now() - make_interval(days => {})", keep.activity_days)),
         ("usage", format!("delete from usage_events where at < now() - make_interval(days => {})", keep.usage_days)),
         ("sign-ins", "delete from sessions where expires_at < now()".into()),
@@ -44,6 +38,8 @@ pub async fn run(app: &App, keep: &Keep) {
         ("unused files", format!("delete from uploads where chat_id is null and created_at < now() - make_interval(hours => {})", crate::api::files::UNUSED_HOURS)),
         // Invites stay listed after they expire, so they can be sent again, but not for ever.
         ("old invites", "delete from invites where expires_at < now() - interval '90 days'".into()),
+        // A handled report holds a copy of someone's answer, so it goes with other old activity. Corrections stay.
+        ("handled reports", format!("delete from answer_reports where handled_at < now() - make_interval(days => {})", keep.activity_days)),
         // Visitors' conversations with chat widgets are kept as long as other activity.
         ("widget conversations", format!("delete from embed_chats where updated_at < now() - make_interval(days => {})", keep.activity_days)),
         ("unused widget files", "delete from embed_files where chat_id is null and created_at < now() - interval '1 day'".into()),
@@ -58,14 +54,4 @@ pub async fn run(app: &App, keep: &Keep) {
     crate::sources::files::tidy();
     // File sources are checked for new and changed files, and their documents read.
     crate::docs::sync_all(app).await;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn retention_reads_the_environment() {
-        let k = Keep::from_env();
-        assert!(k.activity_days > 0 && k.usage_days > 0);
-    }
 }

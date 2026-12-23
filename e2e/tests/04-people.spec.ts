@@ -63,5 +63,33 @@ test('an account made with a password can sign in and ask', async ({ page, brows
   await expect(p.getByRole('textbox', { name: 'Ask a question' })).toBeVisible()
   await ask(p, 'How many stores do we have?')
   await expect(p.getByText('4 stores')).toBeVisible()
+
+  // Bima connects an AI app, which asks with his access.
+  const app = await (await p.request.post('/oauth/register', { data: { client_name: 'Notes app', redirect_uris: ['http://localhost:9999/back'] } })).json()
+  const q = new URLSearchParams({ client_id: app.client_id, redirect_uri: 'http://localhost:9999/back', response_type: 'code', code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', code_challenge_method: 'S256', state: 'x' })
+  await p.goto(`/oauth/authorize?${q}`)
+  await p.route('http://localhost:9999/**', (r) => r.fulfill({ body: 'back' }))
+  await p.getByRole('button', { name: 'Allow access' }).click()
+  await expect(p).toHaveURL(/localhost:9999\/back\?.*code=/)
+  // The app trades the code for its key, which is when it counts as connected.
+  const traded = await p.request.post('/oauth/token', { form: { grant_type: 'authorization_code', client_id: app.client_id, redirect_uri: 'http://localhost:9999/back',
+    code: new URL(p.url()).searchParams.get('code')!, code_verifier: 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk' } })
+  expect(traded.status()).toBe(200)
+
+  // The admin disconnects it, then signs Bima out everywhere.
+  await page.reload()
+  await page.getByRole('row', { name: /Bima/ }).click()
+  const panel = page.getByRole('dialog')
+  await expect(panel.getByRole('list', { name: 'Connected apps' }).getByText('Notes app')).toBeVisible()
+  await panel.getByRole('button', { name: 'Disconnect…' }).click()
+  await panel.getByRole('button', { name: 'Disconnect Notes app' }).click()
+  await expect(panel.getByText('Bima has not connected any AI apps.')).toBeVisible()
+  await p.goto('/')
+  await expect(p.getByRole('textbox', { name: 'Ask a question' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Sign out everywhere…' }).click()
+  await panel.getByRole('button', { name: 'Sign Bima out everywhere' }).click()
+  await expect(panel.getByText('Bima is signed out on every device', { exact: false })).toBeVisible()
+  await p.reload()
+  await expect(p.getByRole('button', { name: 'Sign in' })).toBeVisible()
   await bima.close()
 })

@@ -13,6 +13,7 @@ pub async fn list(State(app): State<App>, u: User) -> Result<Json<Vec<Summary>>>
     Ok(Json(sqlx::query_as(
         "select s.id, s.kind, s.brand, s.name, s.description, s.logo, s.active, s.created_at,
                 case when s.kind = 'files' then concat(s.config->>'database', '/', s.config->>'prefix')
+                     when s.kind = 'bigquery' then s.config->>'database'
                      when (s.config->>'srv')::boolean then concat(s.config->>'host', '/', s.config->>'database')
                      else concat(s.config->>'host', ':', s.config->>'port', '/', s.config->>'database') end as place,
                 (select count(*) from source_tables t where t.source_id = s.id and t.allowed) as tables,
@@ -282,7 +283,9 @@ pub async fn merge(tx: &mut sqlx::PgConnection, id: Uuid, seen: &Inspection) -> 
                 let o = &old[i];
                 let mut columns = t.columns.clone();
                 for c in &mut columns {
-                    if let Some(before) = o.2.0.iter().find(|x| x.name == c.name) { c.masked = before.masked; c.note = before.note.clone(); }
+                    if let Some(before) = o.2.0.iter().find(|x| x.name == c.name) {
+                        // What an admin chose stays, unless the column became something else that looks personal.
+                        c.masked = before.masked || (c.masked && c.kind != before.kind); c.note = before.note.clone(); }
                 }
                 // A note Elmu wrote itself, naming the files, follows them; one a person wrote is kept.
                 let note = if written_by_elmu(&o.3) && !t.note.is_empty() { &t.note } else { &o.3 };
@@ -379,7 +382,8 @@ pub async fn preview(State(app): State<App>, u: User, Path(id): Path<Uuid>, Json
     may_use(&app, &u, id).await?;
     let allowed: Vec<Table> = tables(&app, id, false).await?.into_iter().map(|(_, t)| t).collect();
     let t = allowed.iter().find(|t| t.schema == b.schema && t.name == b.name).ok_or_else(|| AppError::not_found("That table is not shared."))?;
-    let (kind, target, secret, rules): (String, Db<Target>, Vec<u8>, Db<Vec<Rule>>) = sqlx::query_as("select kind, config, secret, rules from sources where id = $1").bind(id).fetch_one(&app.db).await?;
+    let (kind, target, secret, rules, active): (String, Db<Target>, Vec<u8>, Db<Vec<Rule>>, bool) = sqlx::query_as("select kind, config, secret, rules, active from sources where id = $1").bind(id).fetch_one(&app.db).await?;
+    if !active { return Err(AppError::bad("This source is paused. Resume it first.")); }
     let kind = Kind::parse(&kind)?;
     let password = app.vault.open(&format!("source:{id}"), &secret).map_err(AppError::internal)?;
     let mut rows = sources::query(kind, &target.0, &password, &allowed, &sources::first_rows(kind, t, 10), 10).await?;

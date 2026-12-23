@@ -1,3 +1,4 @@
+import { NAME } from './brand'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type Kind, type User } from './api'
 import { SourceLogo } from './catalog'
@@ -41,7 +42,7 @@ const PROMISES: [IconName, string, string][] = [
   ['eye', 'Read only', 'It can look things up. It can never change, add or delete data.'],
   ['shield', 'Private stays private', 'Masked columns and your privacy rules apply to every result, before the app sees it.'],
   ['db', 'Only what you pick', 'It reads the sources you choose, and loses any you lose access to.'],
-  ['clock', 'On the record', 'Every lookup is saved in Elmu’s activity log, with the app’s name.'],
+  ['clock', 'On the record', `Every lookup is saved in ${NAME}’s activity log, with the app’s name.`],
 ]
 
 type Client = { id: string; name: string; logo?: string; icon?: IconName; steps: (url: string) => ReactNode[]; remote?: boolean }
@@ -49,31 +50,31 @@ const Code = ({ children }: { children: string }) => <CodeBox text={children} />
 const CLIENTS: Client[] = [
   { id: 'claude', name: 'Claude', logo: claudeLogo, remote: true, steps: (url) => [
     <>In Claude on the web or the desktop app, open <b>Settings → Connectors</b> and choose <b>Add custom connector</b>.</>,
-    <>Name it <b>Elmu</b> and paste the server address: <Code>{url}</Code></>,
-    <>Choose <b>Connect</b>. Elmu opens and asks you to approve it and pick sources.</>,
-    <>In a chat, turn Elmu on from the tools menu and ask away. On Team and Enterprise plans an owner adds the connector first.</>,
+    <>Name it <b>{NAME}</b> and paste the server address: <Code>{url}</Code></>,
+    <>Choose <b>Connect</b>. {NAME} opens and asks you to approve it and pick sources.</>,
+    <>In a chat, turn {NAME} on from the tools menu and ask away. On Team and Enterprise plans an owner adds the connector first.</>,
   ] },
   { id: 'claude-code', name: 'Claude Code', logo: claudeLogo, steps: (url) => [
-    <>Add Elmu in a terminal: <Code>{`claude mcp add --transport http elmu ${url}`}</Code></>,
+    <>Add {NAME} in a terminal: <Code>{`claude mcp add --transport http elmu ${url}`}</Code></>,
     <>In Claude Code, type <b>/mcp</b>, pick <b>elmu</b> and choose <b>Authenticate</b>.</>,
-    <>Your browser opens Elmu. Approve it and pick sources, then go back to Claude Code.</>,
+    <>Your browser opens {NAME}. Approve it and pick sources, then go back to Claude Code.</>,
   ] },
   { id: 'chatgpt', name: 'ChatGPT', logo: openaiLogo, remote: true, steps: (url) => [
     <>In ChatGPT, open <b>Settings → Apps</b>, then <b>Advanced settings</b>, and turn on <b>Developer mode</b>.</>,
     <>Create a new app, paste the server address and choose <b>OAuth</b> to sign in: <Code>{url}</Code></>,
-    <>Elmu opens and asks you to approve it and pick sources. Developer mode needs a paid plan, and its menus may move.</>,
+    <>{NAME} opens and asks you to approve it and pick sources. Developer mode needs a paid plan, and its menus may move.</>,
   ] },
   { id: 'cursor', name: 'Cursor', logo: cursorLogo, steps: (url) => [
-    <>Add Elmu to <b>~/.cursor/mcp.json</b>, or from <b>Settings → MCP</b>: <Code>{JSON.stringify({ mcpServers: { elmu: { url } } }, null, 2)}</Code></>,
-    <>Next to elmu, choose <b>Needs login</b>. Approve it in Elmu and pick sources.</>,
+    <>Add {NAME} to <b>~/.cursor/mcp.json</b>, or from <b>Settings → MCP</b>: <Code>{JSON.stringify({ mcpServers: { elmu: { url } } }, null, 2)}</Code></>,
+    <>Next to elmu, choose <b>Needs login</b>. Approve it in {NAME} and pick sources.</>,
   ] },
   { id: 'vscode', name: 'VS Code', icon: 'code', steps: (url) => [
     <>Run <b>MCP: Add Server</b> from the command palette, choose <b>HTTP</b> and paste the address, or add it to <b>.vscode/mcp.json</b>: <Code>{JSON.stringify({ servers: { elmu: { type: 'http', url } } }, null, 2)}</Code></>,
-    <>Start the server when VS Code asks, then approve it in Elmu and pick sources.</>,
+    <>Start the server when VS Code asks, then approve it in {NAME} and pick sources.</>,
   ] },
   { id: 'other', name: 'Other apps', icon: 'globe', steps: (url) => [
     <>Any app that speaks MCP over Streamable HTTP with OAuth sign-in can connect. Give it this address: <Code>{url}</Code></>,
-    <>It finds how to sign in on its own, registers itself, and opens Elmu for you to approve. Apps that only take a fixed key can’t connect yet.</>,
+    <>It finds how to sign in on its own, registers itself, and opens {NAME} for you to approve. Apps that only take a fixed key can’t connect yet.</>,
   ] },
 ]
 
@@ -85,7 +86,7 @@ export function Developers({ me, path }: { me: User; path: string }) {
     {admin ? <Link to="/developers/embed" role="tab" aria-selected={embed}><Icon name="chat" size={14} />Chat embed</Link>
       : <button type="button" role="tab" aria-selected={false} aria-disabled title="Admins set up chat widgets" className="soon"><Icon name="chat" size={14} />Chat embed</button>}
   </div>
-  const head = <header><div><h1>Developers</h1><p className="muted">Ways to use Elmu from other tools and websites. Each one checks who is asking and what they may read, the same as Elmu’s own chat.</p></div></header>
+  const head = <header><div><h1>Developers</h1><p className="muted">Ways to use {NAME} from other tools and websites. Each one checks who is asking and what they may read, the same as {NAME}’s own chat.</p></div></header>
   if (embed) return <>{path.split('/').length <= 3 && <>{head}{tabs}</>}<Embeds path={path} /></>
   return <Mcp me={me} head={head} tabs={tabs} />
 }
@@ -119,10 +120,10 @@ function Mcp({ me, head, tabs }: { me: User; head: ReactNode; tabs: ReactNode })
     </section>
 
     <section className={css.devsection}>
-      <div><h3>Connect an app</h3><p className="muted">Pick the app you use. You approve it in Elmu, and can disconnect it here at any time.</p></div>
+      <div><h3>Connect an app</h3><p className="muted">Pick the app you use. You approve it in {NAME}, and can disconnect it here at any time.</p></div>
       <div className={css.clientpick} role="tablist" aria-label="App">{CLIENTS.map((c) => <button key={c.id} type="button" role="tab" aria-selected={client === c.id} onClick={() => setClient(c.id)}>
         {c.logo ? <span className="logo" aria-hidden dangerouslySetInnerHTML={{ __html: c.logo }} /> : <span className="logo plainicon" aria-hidden><Icon name={c.icon ?? 'code'} size={16} /></span>}{c.name}</button>)}</div>
-      {picked.remote && local && <p className="hintbox warn"><Icon name="globe" size={15} /><span>{picked.name} connects from its own servers, so it can’t reach Elmu at <b>{url.replace(/\/mcp$/, '')}</b>. Put Elmu on a public https address and set ELMU_PUBLIC_URL to it, or try Claude Code, Cursor or VS Code on this computer.</span></p>}
+      {picked.remote && local && <p className="hintbox warn"><Icon name="globe" size={15} /><span>{picked.name} connects from its own servers, so it can’t reach {NAME} at <b>{url.replace(/\/mcp$/, '')}</b>. Put {NAME} on a public https address and set ELMU_PUBLIC_URL to it, or try Claude Code, Cursor or VS Code on this computer.</span></p>}
       <ol className={css.appsteps}>{picked.steps(url).map((s, i) => <li key={i}><span className={css.stepno}>{i + 1}</span><div>{s}</div></li>)}</ol>
     </section>
 
@@ -132,14 +133,14 @@ function Mcp({ me, head, tabs }: { me: User; head: ReactNode; tabs: ReactNode })
         <Button kind="plain" className="btn plain small" onClick={() => setEditing(c)}>Change sources</Button>
         <ConfirmButton ask="Disconnect" busy={act.busy} onConfirm={() => disconnect(c)}>Disconnect</ConfirmButton>
       </ConnectionRow>)}</ul>
-        : <div className={css.emptybox}><Icon name="link" size={18} /><p><b>No apps yet.</b> Connect one above. Elmu asks you to approve it and choose its sources.</p></div>}
+        : <div className={css.emptybox}><Icon name="link" size={18} /><p><b>No apps yet.</b> Connect one above. {NAME} asks you to approve it and choose its sources.</p></div>}
       <Note>{act.error}</Note>
     </section>
 
     <section className={css.devsection}>
       <div><h3>What a connected app can do</h3></div>
       <ul className={css.promises}>{PROMISES.map(([icon, title, sub]) => <li key={title}><Icon name={icon} size={17} /><b>{title}</b><span>{sub}</span></li>)}</ul>
-      <p className="muted small">The app writes its own lookups, so unlike Elmu’s chat it may show them to you. Its answers come from its own AI, under its own provider’s terms.</p>
+      <p className="muted small">The app writes its own lookups, so unlike {NAME}’s chat it may show them to you. Its answers come from its own AI, under its own provider’s terms.</p>
     </section>
 
     {admin && <section className={css.devsection}>
@@ -212,14 +213,14 @@ export function Authorize({ user, workspace, signedOut }: { user: User; workspac
 
   const side = info ? <div className={`glass pitch ${css.connectside}`}><div className={css.devflow} aria-hidden><AppLogo name={info.app.name} host={info.app.host} size="big" /><span className={css.devline} /><span className={`logo big ${css.elmumark}`}><Brand art="mark" size={22} /></span></div>
     <p className="big">Your data, in {info.app.name}.</p><p>It reads only what you pick, and only ever reads. Private values stay masked.</p></div> : undefined
-  if (failed) return <Split><div className="pane up"><div className="lead"><h1>This link didn’t work</h1><p className="muted">{failed}</p></div><a className="btn plain" href="/">Go to Elmu</a></div></Split>
+  if (failed) return <Split><div className="pane up"><div className="lead"><h1>This link didn’t work</h1><p className="muted">{failed}</p></div><a className="btn plain" href="/">Go to {NAME}</a></div></Split>
   if (!info) return <Loader />
   const back = info.app.host === 'localhost' ? 'the app on your computer' : info.app.host
   if (leaving) return <Split side={side}><div className="pane up"><div className="lead"><h1>{leaving}</h1><p className="muted">Taking you back to {back}. You can close this tab if nothing happens.</p></div></div></Split>
 
   return <Split side={side}><div className={`pane up ${css.authpane}`}>
     <div className="lead"><p className="eyebrow">Connect an app</p><h1>{info.app.name} wants to use {workspace ? `${workspace}’s` : 'your'} data</h1>
-      <p className="muted">As {user.name} ({user.email}). <button type="button" className="linkish" onClick={async () => { await api('/logout', {}); await signedOut() }}>Not you?</button></p></div>
+      <p className="muted">As {user.name} ({user.email}). <button type="button" className="linkish" onClick={() => act.run(async () => { await api('/logout', {}); await signedOut() })}>Not you?</button></p></div>
     <ul className={css.grants}>
       <li><Icon name="check" size={15} />Read the sources you choose, with the notes about them</li>
       <li><Icon name="check" size={15} />Look things up in them as you, with read-only queries</li>
@@ -233,6 +234,6 @@ export function Authorize({ user, workspace, signedOut }: { user: User; workspac
       {!info.blocked && info.sources.length > 0 && <Button busy={act.busy} disabled={!chosen.length} onClick={() => send('/oauth/approve', { sources: chosen }, `${info.app.name} is connected`)}>Allow access</Button>}
       <Button kind="plain" disabled={act.busy} onClick={() => send('/oauth/deny', {}, 'Not connected')}>Cancel</Button>
     </div>
-    <p className="muted small">Elmu then sends you back to <b>{back}</b>. Disconnect it any time under Developers. “{info.app.name}” is the name the app gave itself.</p>
+    <p className="muted small">{NAME} then sends you back to <b>{back}</b>. Disconnect it any time under Developers. “{info.app.name}” is the name the app gave itself.</p>
   </div></Split>
 }

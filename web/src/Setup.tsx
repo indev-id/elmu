@@ -1,3 +1,4 @@
+import { NAME } from './brand'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, type Status } from './api'
 import { BRANDS, BrandLogo, type BrandDef } from './catalog'
@@ -8,7 +9,7 @@ import { SampleData, SourceGallery } from './Sources'
 import { Button, Field, Icon, Note, Pick, Select, Tick, go, useAction } from './ui'
 import css from './Login.module.css'
 
-const STEPS: [string, string][] = [['Your account', 'Who runs Elmu'], ['Your workspace', 'Its name and what you do'], ['AI model', 'The AI that answers'], ['First source', 'Something to read, optional']]
+const STEPS: [string, string][] = [['Your account', `Who runs ${NAME}`], ['Your workspace', 'Its name and what you do'], ['AI model', 'The AI that answers'], ['First source', 'Something to read, optional']]
 
 /** One question at a time. Picks up where it was left: every finished step is already saved on the server. */
 export function Setup({ status, refresh }: { status: Status; refresh: () => Promise<void> }) {
@@ -55,13 +56,13 @@ function Account({ eyebrow, named, next }: { eyebrow: string; named: (n: string)
   }
   const q = { eyebrow, onAnswer: answer, busy, error, back: i > 0 ? () => { setError(''); setI(i - 1) } : undefined }
   return <div key={at} className="up">
-    {at === 'code' && <Ask {...q} title="Paste your setup code" sub="Elmu prints a setup link in its log when it starts. Open that link, or paste the part after the #.">
+    {at === 'code' && <Ask {...q} title="Paste your setup code" sub={`${NAME} prints a setup link in its log when it starts. Open that link, or paste the part after the #.`}>
       <Field hideLabel label="Setup code" mono required autoFocus autoComplete="off" placeholder="e.g. Xk4pQ9wLm2Tz7bNa" value={f.code} onValue={on('code')} /></Ask>}
     {at === 'name' && <Ask {...q} title="First, what should we call you?" sub="This first account is the admin. It stays on your server.">
       <Field hideLabel label="Your name" autoComplete="name" required autoFocus maxLength={80} placeholder="e.g. Alex Morgan" value={f.name} onValue={on('name')} /></Ask>}
-    {at === 'email' && <Ask {...q} title={<>Nice to meet you, {first}. What’s your work email?</>} sub="You sign in with it. Elmu never sends you mail.">
+    {at === 'email' && <Ask {...q} title={<>Nice to meet you, {first}. What’s your work email?</>} sub={`You sign in with it. ${NAME} never sends you mail.`}>
       <Field hideLabel label="Work email" type="email" autoComplete="username" required autoFocus placeholder="e.g. alex@company.com" value={f.email} onValue={on('email')} /></Ask>}
-    {at === 'password' && <Ask {...q} title="Choose a password" sub="At least 12 characters, or let Elmu make a strong one." action="Create my account">
+    {at === 'password' && <Ask {...q} title="Choose a password" sub={`At least 12 characters, or let ${NAME} make a strong one.`} action="Create my account">
       <input className="sr" type="email" autoComplete="username" value={f.email} readOnly tabIndex={-1} aria-hidden />
       <Field label="Password" type="password" generate autoComplete="new-password" required minLength={12} autoFocus value={f.password} onValue={on('password')} /></Ask>}
   </div>
@@ -87,7 +88,7 @@ function Workspace({ eyebrow, next }: { eyebrow: string; next: () => void }) {
 }
 
 /** Picks a provider, finds its models with the key, then tests and saves one. */
-export function Model({ next, action = 'Test and continue', offerPrimary, after }: { next: () => void | Promise<void>; action?: string; offerPrimary?: boolean; after?: ReactNode }) {
+export function Model({ next, action = 'Test and continue', offerPrimary, after, onBusy }: { next: () => void | Promise<void>; action?: string; offerPrimary?: boolean; after?: ReactNode; onBusy?: (busy: boolean) => void }) {
   const [on, setOn] = useState(PRESETS[0]!)
   const [key, setKey] = useState('')
   const [url, setUrl] = useState('')
@@ -96,6 +97,7 @@ export function Model({ next, action = 'Test and continue', offerPrimary, after 
   const [effort, setEffort] = useState<Effort>('medium')
   const [primary, setPrimary] = useState(!offerPrimary)
   const { busy, error, run, setError } = useAction()
+  useEffect(() => onBusy?.(busy), [busy])
   const reset = () => { setFound(undefined); setError('') }
   const pick = (p: Preset) => { setOn(p); setKey(''); setUrl(p.kind === 'ollama' ? 'http://host.docker.internal:11434' : p.url ?? ''); reset() }
   const ownServer = on.kind === 'ollama' || on.id === 'other'
@@ -112,7 +114,7 @@ export function Model({ next, action = 'Test and continue', offerPrimary, after 
   return <><div className={`picks ${css.brands}`}>{PRESETS.map((p) => <Pick key={p.id} on={on === p} onPick={() => pick(p)} title={p.name} sub={p.sub} art={<Logo of={p} />} />)}</div>
     <form className="stack" onSubmit={submit}>
       {ownServer && <Field label="Server address" mono required type="url" value={url} onValue={(v) => { setUrl(v); reset() }} placeholder="e.g. https://ai.example.com/v1"
-        help={on.kind === 'ollama' ? 'host.docker.internal is the machine Elmu’s container runs on.' : 'The address that ends before /chat/completions.'} />}
+        help={on.kind === 'ollama' ? `host.docker.internal is the machine ${NAME}’s container runs on.` : 'The address that ends before /chat/completions.'} />}
       {on.kind !== 'ollama' && <Field label={ownServer ? 'API key, if it needs one' : `${on.name} API key`} type="password" autoComplete="off" required={!ownServer} placeholder={on.hint ? `e.g. ${on.hint}…` : undefined} value={key} onValue={(v) => { setKey(v); reset() }} />}
       {found && <div className="up stack"><Select label="Model" value={model} onValue={setModel} options={found.map((m) => [m, short(m)])} />
         <div className="field"><label>Effort</label><div><EffortPick label="Effort" value={effort} onValue={setEffort} /></div><small>How hard the model thinks. Medium suits most questions.</small></div>
@@ -127,11 +129,11 @@ function FirstSource({ eyebrow, next, back }: { eyebrow: string; next: () => voi
   const [brand, setBrand] = useState<BrandDef>()
   const sample = BRANDS[0]!
   const skip = <Button kind="text" onClick={next}>Skip for now</Button>
-  if (brand) return <><Head eyebrow={eyebrow} title={brand.kind === 'sample' ? 'Add the sample company' : `Connect ${brand.name}`} sub={brand.kind === 'sample' ? 'A made-up coffee company, kept apart from your own data.' : 'Elmu checks the login before it saves anything, and turns down one that can write.'} />
+  if (brand) return <><Head eyebrow={eyebrow} title={brand.kind === 'sample' ? 'Add the sample company' : `Connect ${brand.name}`} sub={brand.kind === 'sample' ? 'A made-up coffee company, kept apart from your own data.' : `${NAME} checks the login before it saves anything, and turns down one that can write.`} />
     <div className="chosen"><BrandLogo of={brand} /><span><b>{brand.name}</b><small>{brand.sub}</small></span><Button kind="text" className="btn text small" onClick={() => setBrand(undefined)}>Change</Button></div>
     {brand.kind === 'sample' ? <SampleData onSaved={next} after={<><BackButton onClick={() => setBrand(undefined)} />{skip}</>} />
       : <SourceForm key={brand.id} brand={brand} onSaved={next} after={<><BackButton onClick={() => setBrand(undefined)} />{skip}</>} />}</>
-  return <><Head eyebrow={eyebrow} title="What should Elmu read first?" sub="One source is enough to start. Elmu only ever reads, and you can skip this for now." />
+  return <><Head eyebrow={eyebrow} title={`What should ${NAME} read first?`} sub={`One source is enough to start. ${NAME} only ever reads, and you can skip this for now.`} />
     <button type="button" className="trysample pick-sample" onClick={() => setBrand(sample)}><BrandLogo of={sample} /><span className="grow"><b>Try the sample company</b><small>Ask questions straight away, no login needed</small></span><Icon name="arrow" size={16} /></button>
     <div className="or"><span>or connect your own</span></div>
     <SourceGallery compact onPick={setBrand} />

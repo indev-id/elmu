@@ -11,21 +11,74 @@ const ZIP_PART: u64 = 50 * 1024 * 1024;
 
 pub enum Upload { Image { mime: &'static str }, Document { text: String, cut: bool } }
 
+/// The command that reads one document in a process of its own.
+pub const APART: &str = "read-document";
+/// Memory and time that process may take.
+const APART_MEMORY: u64 = 1536 * 1024 * 1024;
+const APART_SECONDS: u64 = 60;
+const ODD: &str = "That file is too large or too unusual to read.";
+
+/// The text of a document, cut to `max` characters. PDF and Office files are packed formats, and a small one can be made
+/// to unpack into far more than this computer has. So each is read in a process of its own with a limit on memory and
+/// time, and without Elmu's settings and secrets. A bad file ends that process and nothing else.
+pub async fn text_safely(name: &str, bytes: &[u8], max: usize) -> Result<String, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    static ONCE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    let packed = bytes.starts_with(b"%PDF") || bytes.starts_with(b"PK\x03\x04") || name.to_ascii_lowercase().ends_with(".xls");
+    if !packed || cfg!(test) {
+        let (name, bytes) = (name.to_string(), bytes.to_vec());
+        return tokio::task::spawn_blocking(move || text_of_capped(&name, &bytes, max)).await.unwrap_or_else(|_| Err(ODD.into()));
+    }
+    let _turn = ONCE.acquire().await;
+    let broke = |e: std::io::Error| { tracing::error!("reading a document: {e}"); "That file could not be read.".to_string() };
+    let mut child = tokio::process::Command::new(std::env::current_exe().map_err(broke)?).arg(APART).arg(max.to_string()).arg(name).env_clear().kill_on_drop(true)
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(broke)?;
+    let (mut to, mut from) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
+    let got = tokio::time::timeout(std::time::Duration::from_secs(APART_SECONDS), async {
+        // One that ends early closes its side. What it answered, if anything, is what counts.
+        let _ = to.write_all(bytes).await;
+        drop(to);
+        let mut out = vec![];
+        let _ = from.read_to_end(&mut out).await;
+        (out, child.wait().await.is_ok_and(|s| s.success()))
+    }).await;
+    match got {
+        Ok((out, true)) => match (out.first(), out.get(1..).and_then(|t| std::str::from_utf8(t).ok())) { (Some(b'y'), Some(t)) => Ok(t.into()), (Some(b'n'), Some(t)) => Err(t.into()), _ => Err(ODD.into()) },
+        _ => Err(ODD.into()),
+    }
+}
+
+/// The other side of [`text_safely`]: the document comes in, its text goes out, after a letter that says whether it worked.
+pub fn apart() -> std::process::ExitCode {
+    use std::io::Write;
+    let args: Vec<String> = std::env::args().collect();
+    let most = |what, n: u64| { let l = libc::rlimit { rlim_cur: n as _, rlim_max: n as _ }; unsafe { libc::setrlimit(what, &l) == 0 } };
+    let limited = most(libc::RLIMIT_AS, APART_MEMORY) & most(libc::RLIMIT_CPU, APART_SECONDS);
+    // Linux, where Elmu runs, always takes these. Elsewhere it is someone trying Elmu out.
+    if !limited && cfg!(target_os = "linux") { return std::process::ExitCode::FAILURE; }
+    let (Some(max), Some(name)) = (args.get(2).and_then(|n| n.parse().ok()), args.get(3)) else { return std::process::ExitCode::FAILURE };
+    let mut bytes = vec![];
+    if std::io::stdin().read_to_end(&mut bytes).is_err() { return std::process::ExitCode::FAILURE; }
+    let (mark, text) = match text_of_capped(name, &bytes, max) { Ok(t) => (b"y", t), Err(e) => (b"n", e) };
+    let mut out = std::io::stdout().lock();
+    if out.write_all(mark).and_then(|_| out.write_all(text.as_bytes())).and_then(|_| out.flush()).is_ok() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
+}
+
 /// Works out what a file is from its first bytes and its name, never from what the browser claims.
-pub fn read(name: &str, bytes: &[u8]) -> Result<Upload, String> {
+pub async fn read(name: &str, bytes: &[u8]) -> Result<Upload, String> {
     if bytes.is_empty() { return Err("That file is empty.".into()); }
     if let Some(mime) = image(bytes) {
         if bytes.len() > MAX_IMAGE { return Err("Images can be up to 5 MB.".into()); }
         return Ok(Upload::Image { mime });
     }
     if bytes.len() > MAX_DOCUMENT { return Err("Documents can be up to 20 MB.".into()); }
-    let text = text_of(name, bytes)?;
+    let text = text_safely(name, bytes, MAX_TEXT + 1).await?;
     let cut = text.chars().count() > MAX_TEXT;
     Ok(Upload::Document { text: if cut { text.chars().take(MAX_TEXT).collect() } else { text }, cut })
 }
 
 /// The text of a document, tidied: PDF, Word, PowerPoint, Excel, HTML or plain text.
-pub fn text_of(name: &str, bytes: &[u8]) -> Result<String, String> {
+fn text_of(name: &str, bytes: &[u8]) -> Result<String, String> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     let text = if bytes.starts_with(b"%PDF") { pdf(bytes)? }
         else if bytes.starts_with(b"PK\x03\x04") {
@@ -48,7 +101,7 @@ pub fn text_of(name: &str, bytes: &[u8]) -> Result<String, String> {
 }
 
 /// The text of a document, cut to at most `max` characters.
-pub fn text_of_capped(name: &str, bytes: &[u8], max: usize) -> Result<String, String> {
+fn text_of_capped(name: &str, bytes: &[u8], max: usize) -> Result<String, String> {
     let t = text_of(name, bytes)?;
     Ok(if t.chars().count() > max { t.chars().take(max).collect() } else { t })
 }
@@ -66,8 +119,9 @@ fn html_text(h: &str) -> String {
             continue;
         }
         if rest.starts_with('<') {
-            let close = rest.find('>').map_or(rest.len(), |j| j + 1);
-            let tag = &rest[1..close.saturating_sub(1).max(1)];
+            let end = rest.find('>').unwrap_or(rest.len());
+            let close = (end + 1).min(rest.len());
+            let tag = &rest[1..end];
             let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
             if matches!(name.as_str(), "p" | "div" | "br" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "section" | "article" | "table" | "ul" | "ol") { out.push('\n'); }
             else if matches!(name.as_str(), "td" | "th") { out.push(' '); }
@@ -173,9 +227,10 @@ fn slides(bytes: &[u8]) -> Result<String, String> {
 fn sheets(bytes: &[u8]) -> Result<String, String> {
     use calamine::{Data, Reader, open_workbook_auto_from_rs};
     let mut wb = open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map_err(|_| "That spreadsheet could not be opened.".to_string())?;
-    let mut out = String::new();
+    let (mut out, mut broken) = (String::new(), false);
     for name in wb.sheet_names() {
-        let Ok(range) = wb.worksheet_range(&name) else { continue };
+        // One sheet too large to hold does not take the others with it.
+        let Ok(range) = wb.worksheet_range(&name) else { broken = true; continue };
         out += &format!("Sheet “{name}”\n");
         for row in range.rows().take(SHEET_ROWS) {
             let cells: Vec<String> = row.iter().map(|c| match c { Data::Empty => String::new(), d => d.to_string().replace(['\t', '\n'], " ") }).collect();
@@ -184,6 +239,7 @@ fn sheets(bytes: &[u8]) -> Result<String, String> {
         if range.height() > SHEET_ROWS { out += &format!("(Only the first {SHEET_ROWS} of {} rows are shown.)\n", range.height()); }
         out.push('\n');
     }
+    if broken && out.is_empty() { return Err(ODD.into()); }
     Ok(out)
 }
 
@@ -194,6 +250,8 @@ mod tests {
         let t = super::html_text("<html><head><style>p{x:1}</style><script>alert(1)</script></head><body><h1>Returns</h1><p>Within <b>30</b>&nbsp;days.</p><!-- hidden --></body></html>");
         assert!(t.contains("Returns") && t.contains("Within 30 days."), "{t}");
         assert!(!t.contains("alert") && !t.contains("hidden") && !t.contains("x:1"));
+        // A tag that never ends.
+        for odd in ["a <é", "<", "<é", "a <p", "é<b>ü</"] { super::html_text(odd); }
     }
     use super::*;
     use std::io::Write;
@@ -203,6 +261,7 @@ mod tests {
         for (n, body) in files { w.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap(); w.write_all(body.as_bytes()).unwrap(); }
         w.finish().unwrap().into_inner()
     }
+    fn read(name: &str, bytes: &[u8]) -> Result<Upload, String> { tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(super::read(name, bytes)) }
     fn text(r: Result<Upload, String>) -> String { match r { Ok(Upload::Document { text, .. }) => text, Ok(_) => "image".into(), Err(e) => format!("error: {e}") } }
 
     #[test]

@@ -1,3 +1,4 @@
+import { NAME } from './brand'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type SourceRow } from './api'
 import { SourceLogo, squareLogo } from './catalog'
@@ -242,7 +243,7 @@ function AnswersTab({ d, set, sources, webReady }: { d: Settings; set: (p: Parti
         <SourceLogo s={s} /><span className="grow"><b>{s.name}</b><small>{s.description || 'No description yet'}</small></span>{!s.active && <span className={css.paused}>Paused</span>}
         <Switch on={on} onChange={(v) => set({ source_ids: v ? [...d.source_ids, s.id] : d.source_ids.filter((x) => x !== s.id) })} label={`Let it look up ${s.name}`} />
       </li> })}</ul></div> : <p className="muted">No data sources yet.</p>}
-      {chosen.length > 0 && <p className="hintbox"><Icon name="shield" size={15} />Visitors are not signed in to Elmu, so they see what this widget is allowed to see, whatever their own access. Masked columns and each source’s privacy rules still apply to every result.</p>}
+      {chosen.length > 0 && <p className="hintbox"><Icon name="shield" size={15} />Visitors are not signed in to {NAME}, so they see what this widget is allowed to see, whatever their own access. Masked columns and each source’s privacy rules still apply to every result.</p>}
       {chosen.length > 0 && <Switch on={d.records} onChange={(v) => set({ records: v })} label="Allow single records">Allow details of single records, such as one order. When off, it shares totals and trends only.</Switch>}
     </Section>
     <Section title="Extras">
@@ -282,17 +283,18 @@ function Knowledge({ e, reload }: { e: Embed; reload: () => Promise<unknown> }) 
   const act = useAction()
   const total = e.docs.reduce((n, d) => n + d.size, 0)
   const upload = (files: FileList | null) => act.run(async () => {
-    for (const f of Array.from(files ?? [])) {
+    try { for (const f of Array.from(files ?? [])) {
       const res = await fetch(`/api/upload/doc/${e.id}`, { method: 'POST', headers: { 'x-elmu': '1', 'x-file-name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' }, body: f })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `${f.name} could not be read.`)
-    }
-    await reload()
+    } }
+    // Those before the one that failed are in.
+    finally { await reload() }
   })
   const open = (id: string) => act.run(async () => { const d = await api<{ id: string; title: string; body: string }>(`/embeds/${e.id}/docs/${id}`); setEditing(d) })
   const toggle = (d: Doc) => act.run(async () => { await api(`/embeds/${e.id}/docs/${d.id}`, { active: !d.active }, 'PATCH'); await reload() })
   const remove = (d: Doc) => act.run(async () => { await api(`/embeds/${e.id}/docs/${d.id}`, undefined, 'DELETE'); await reload() })
   return <>
-    <Section title="Knowledge" sub="Documents the assistant answers from, such as an FAQ, a returns policy, a price list or an SOP. They’re kept here, in Elmu.">
+    <Section title="Knowledge" sub={`Documents the assistant answers from, such as an FAQ, a returns policy, a price list or an SOP. They’re kept here, in ${NAME}.`}>
       <div className="row">
         <Button onClick={() => setEditing({ title: '', body: '' })}><Icon name="pen" size={14} />Write a document</Button>
         <label className="btn plain"><Icon name="file" size={14} />Upload files<input type="file" multiple hidden accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.markdown" onChange={(ev) => { void upload(ev.target.files); ev.target.value = '' }} /></label>
@@ -355,7 +357,7 @@ function AccessTab({ e, d, set }: { e: Embed; d: Settings; set: (p: Partial<Sett
     setSite('')
   }
   return <>
-    <Section title="Websites it may appear on" sub="Required. Browsers refuse to show the widget on any other site, and Elmu checks again for every chat.">
+    <Section title="Websites it may appear on" sub={`Required. Browsers refuse to show the widget on any other site, and ${NAME} checks again for every chat.`}>
       <Reveal question="Which websites can show it?" start={!d.origins.length} warn={!d.origins.length}
         summary={d.origins.length ? `${host(d.origins[0]!)}${d.origins.length > 1 ? ` and ${d.origins.length - 1} more` : ''}` : 'None yet. It stays hidden until you add one.'}>
       {d.origins.length > 0 && <ul className={css.sites}>{d.origins.map((o) => <li key={o}><Icon name="globe" size={14} /><code>{o}</code>
@@ -458,7 +460,7 @@ function Install({ e }: { e: Embed }) {
   const checks: [boolean, string][] = [
     [e.origins.length > 0, e.origins.length ? `Allowed on ${e.origins.length} website${e.origins.length > 1 ? 's' : ''}` : 'Allow a website under Access'],
     [e.active, e.active ? 'Turned on' : 'Turn the widget on, with the switch at the top'],
-    [!local, local ? `Elmu runs at ${e.url}, which other websites can’t reach. Give it a public https address with ELMU_PUBLIC_URL; until then it only works on sites on this computer.` : 'Elmu has a public https address, so other websites can reach it'],
+    [!local, local ? `${NAME} runs at ${e.url}, which other websites can’t reach. Give it a public https address with ELMU_PUBLIC_URL; until then it only works on sites on this computer.` : `${NAME} has a public https address, so other websites can reach it`],
   ]
   return <>
     <Section title="Before you start">
@@ -477,7 +479,7 @@ function Install({ e }: { e: Embed }) {
 Elmu.push(['identify', token])   // runs once the script loads`} />
     </Section>
     <Section title="If your site has a Content Security Policy">
-      <p className="muted">Allow Elmu in these two places, or the browser blocks the chat:</p>
+      <p className="muted">Allow {NAME} in these two places, or the browser blocks the chat:</p>
       <Code text={`script-src ${new URL(e.url).origin};\nframe-src ${new URL(e.url).origin};`} />
     </Section>
   </>

@@ -6,6 +6,8 @@ pub mod engines;
 pub mod files;
 pub mod people;
 pub mod projects;
+pub mod reports;
+pub mod saved;
 pub mod search;
 pub mod setup;
 pub mod share;
@@ -62,11 +64,30 @@ pub fn routes() -> Router<App> {
         .route("/share/{token}/results/{query}", get(share::results))
         .route("/files/{id}", get(files::show))
         .route("/chats/{id}/move", post(chats::reorder))
+        .route("/reports", get(reports::list).post(reports::create))
+        .route("/reports/{id}", get(reports::one).post(reports::handle))
+        .route("/reports/message/{id}", delete(reports::withdraw))
+        .route("/corrections", get(reports::corrections).post(reports::add))
+        .route("/corrections/{id}", patch(reports::change).delete(reports::remove))
+        .route("/saved", get(saved::list).post(saved::create))
+        .route("/saved/{id}", patch(saved::change).delete(saved::remove))
+        .route("/saved/{id}/run", post(saved::run))
+        .route("/saved/{id}/schedule", put(saved::schedule).delete(saved::unschedule))
+        .route("/mail", get(crate::mail::get).put(crate::mail::set).delete(crate::mail::remove))
+        .route("/mail/test", post(crate::mail::test))
         .route("/projects", post(projects::create))
         .route("/projects/{id}", patch(projects::rename).delete(projects::remove))
         .route("/projects/{id}/move", post(projects::reorder))
         .route("/login", post(people::login))
-        .route("/sso", get(crate::sso::get).put(crate::sso::set).delete(crate::sso::remove))
+        .route("/limits", get(crate::limits::get).put(crate::limits::set).delete(crate::limits::reset))
+        .route("/brand", get(crate::brand::get).put(crate::brand::set).delete(crate::brand::reset))
+        .route("/server", get(setup::server))
+        .route("/sso", get(crate::sso::get))
+        .route("/sso/providers/{kind}", put(crate::sso::set).delete(crate::sso::remove))
+        .route("/sso/active", put(crate::sso::switch))
+        .route("/sso/passwords", put(crate::sso::passwords))
+        .route("/sso/check", post(crate::sso::check))
+        .route("/sso/test", post(crate::sso::test))
         .route("/logout", post(people::logout))
         .route("/people", get(people::list).post(people::create))
         .route("/people/{id}", patch(people::update))
@@ -74,6 +95,8 @@ pub fn routes() -> Router<App> {
         .route("/invites/{id}", delete(people::revoke).patch(people::edit_invite))
         .route("/invites/{id}/resend", post(people::resend))
         .route("/people/{id}/password", post(people::set_password))
+        .route("/people/{id}/sign-out", post(people::sign_out))
+        .route("/people/{id}/sign-ins/{kind}", delete(people::unlink))
         .route("/me/password", post(people::my_password))
         .route("/me", patch(people::my_name))
         .route("/invites/open", post(people::open_invite))

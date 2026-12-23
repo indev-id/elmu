@@ -1,6 +1,5 @@
 /* The AI engine page. Class names here are local to these files; shared ones are written :global(). */
-.narrow { max-width: 600px; }
-.adding { display: flex; flex-direction: column; gap: 14px; }
+
 .effort { display: flex; align-items: center; gap: 8px; }
 .hintline { font-size: 12.5px; }
 

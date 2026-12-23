@@ -21,6 +21,8 @@ const PAST_MESSAGES: i64 = 16;
 /// How much of a file from earlier in a conversation goes with each new question.
 const EARLIER_TEXT: usize = 3_000;
 const HOUR: Duration = Duration::from_secs(3600);
+/// How long the log stays quiet about the same trouble with a widget.
+const QUIET: Duration = Duration::from_secs(600);
 
 /// A widget as the public side needs it.
 pub struct Widget {
@@ -80,7 +82,8 @@ pub async fn start(State(app): State<App>, Path(key): Path<String>, ClientIp(ip)
         if w.origins.is_empty() { return Err(AppError::forbidden("This chat has no allowed websites yet.")); }
         // Browsers that report where the frame sits are checked here too; all of them refuse to draw it elsewhere.
         if let Some(parent) = b.ancestors.first() && !origin_allowed(&w.origins, parent) {
-            super::audit(&app, None, "embed.refused", json!({ "embed": w.id, "site": plain(parent, 200, false) })).await;
+            // Said once in a while, so a busy page elsewhere does not fill the log.
+            if app.visitors.allow(&format!("tell-refused:{}", w.id), 1, QUIET) { super::audit(&app, None, "embed.refused", json!({ "embed": w.id, "site": plain(parent, 200, false) })).await; }
             return Err(AppError::forbidden("This chat is not allowed on this website."));
         }
     }
@@ -174,7 +177,7 @@ pub async fn ask(State(app): State<App>, Path(key): Path<String>, ClientIp(ip): 
             where c.embed_id = $1 and c.updated_at > now() - interval '1 day' and m.role = 'user' and m.created_at > now() - interval '1 day'")
         .bind(w.id).fetch_one(&app.db).await?;
     if today >= w.limits.per_day as i64 && !s.preview {
-        super::audit(&app, None, "embed.daily_limit", json!({ "embed": w.id, "limit": w.limits.per_day })).await;
+        if app.visitors.allow(&format!("tell-limit:{}", w.id), 1, QUIET) { super::audit(&app, None, "embed.daily_limit", json!({ "embed": w.id, "limit": w.limits.per_day })).await; }
         return Err(too_many("The assistant has answered as many questions as it can today. Please try again tomorrow."));
     }
     let hourly = if s.preview { w.limits.per_visitor_hour.saturating_mul(5) } else { w.limits.per_visitor_hour };
@@ -229,7 +232,8 @@ pub async fn ask(State(app): State<App>, Path(key): Path<String>, ClientIp(ip): 
     let visitor = Visitor {
         embed: w.id, name: w.look.title.clone(), org, purpose: w.purpose.clone(), tone: w.tone.describe(),
         docs: docs.into_iter().map(|(title, body)| Doc { title, body }).collect(), records: w.records, person: s.name.clone(),
-        canary: format!("elmu-{}", &crypto::token()[..12]),
+        // The same each time, so a provider that remembers the start of the instructions can.
+        canary: format!("elmu-{}", app.vault.marker(&format!("widget:{}", w.id))),
     };
     let (out, rx) = mpsc::unbounded_channel::<Value>();
     let _ = out.send(json!({ "chat": chat }));
@@ -244,7 +248,7 @@ pub async fn ask(State(app): State<App>, Path(key): Path<String>, ClientIp(ip): 
             _ = out.closed() => Some(STOPPED.into()),
         };
         drop(answer);
-        for p in &mut parts { if let Part::Query { running, error, .. } = p && *running { *running = false; *error = Some("Stopped.".into()); } }
+        chat::settle(&mut parts, "Stopped.");
         let saved = save(&app, chat, "assistant", &parts, end.as_deref()).await;
         let _ = sqlx::query("update embed_chats set updated_at = now() where id = $1").bind(chat).execute(&app.db).await;
         let used = sqlx::query("insert into usage_events (user_id, embed_id, kind, model, input_tokens, cached_tokens, output_tokens) values (null, $1, $2, $3, $4, $5, $6)")
@@ -285,20 +289,20 @@ async fn save(app: &App, chat: Uuid, role: &str, parts: &[Part], error: Option<&
 /// Earlier messages for the model, and how many lookups the conversation has had.
 async fn history(app: &App, chat: Uuid, sources: &[Source]) -> Result<(Vec<Msg>, usize)> {
     let queries: i64 = sqlx::query_scalar("select count(*) from embed_messages m, jsonb_array_elements(m.parts) p where m.chat_id = $1 and p->>'type' = 'query'").bind(chat).fetch_one(&app.db).await?;
-    let rows: Vec<(String, Db<Vec<Part>>, Option<String>)> = sqlx::query_as("select role, parts, error from embed_messages where chat_id = $1 order by id desc limit $2").bind(chat).bind(PAST_MESSAGES).fetch_all(&app.db).await?;
-    let ids: Vec<Uuid> = rows.iter().flat_map(|(_, p, _)| p.0.iter().filter_map(|p| match p { Part::File { id, .. } => Some(*id), _ => None })).collect();
+    let rows: Vec<(i64, String, Db<Vec<Part>>, Option<String>)> = sqlx::query_as("select id, role, parts, error from embed_messages where chat_id = $1 order by id desc limit $2").bind(chat).bind(PAST_MESSAGES).fetch_all(&app.db).await?;
+    let ids: Vec<Uuid> = rows.iter().flat_map(|(_, _, p, _)| p.0.iter().filter_map(|p| match p { Part::File { id, .. } => Some(*id), _ => None })).collect();
     let stored: Vec<VFile> = if ids.is_empty() { vec![] } else {
         sqlx::query_as("select id, name, mime, size, kind, null::bytea as data, body from embed_files where id = any($1) and chat_id = $2").bind(&ids).bind(chat).fetch_all(&app.db).await?
     };
     let mut groups = vec![];
-    for (i, (role, parts, error)) in rows.into_iter().enumerate() {
+    for (no, role, parts, error) in rows {
         groups.push(if role == "user" {
             // Earlier files come back as their start only, so each question does not carry them whole again.
             let files: Vec<VFile> = parts.0.iter().filter_map(|p| match p { Part::File { id, .. } => stored.iter().find(|s| s.id == *id).map(|f| VFile { id: f.id, name: f.name.clone(), mime: f.mime.clone(), size: f.size, kind: f.kind.clone(), data: None,
                 body: f.body.as_ref().map(|b| if b.chars().count() > EARLIER_TEXT { format!("{}\n[… the rest of this file was read earlier in the conversation]", b.chars().take(EARLIER_TEXT).collect::<String>()) } else { b.clone() }) }), _ => None }).collect();
             let text = parts.0.iter().filter_map(|p| match p { Part::Text { text } => Some(text.as_str()), _ => None }).collect::<Vec<_>>().join("\n");
             vec![question(&text, &files, false)]
-        } else if error.is_some() { vec![Msg::Assistant { text: "(No answer was given.)".into(), calls: vec![], raw: None }] } else { replay(&parts.0, sources, i) });
+        } else if error.is_some() { vec![Msg::Assistant { text: "(No answer was given.)".into(), calls: vec![], raw: None }] } else { replay(&parts.0, sources, no) });
     }
     let mut msgs: Vec<Msg> = groups.into_iter().rev().flatten().collect();
     while msgs.first().is_some_and(|m| !matches!(m, Msg::User(_) | Msg::UserImages { .. })) { msgs.remove(0); }
@@ -336,7 +340,7 @@ pub async fn upload(State(app): State<App>, Path(key): Path<String>, headers: He
     let raw = headers.get("x-file-name").and_then(|v| v.to_str().ok()).unwrap_or("file");
     let name = plain(&percent_decode(raw), 120, false);
     let name = if name.is_empty() { "file".to_string() } else { name };
-    let read = { let (n, b) = (name.clone(), body.clone()); tokio::task::spawn_blocking(move || files::read(&n, &b)).await.map_err(AppError::internal)? };
+    let read = files::read(&name, &body).await;
     let id = Uuid::new_v4();
     let size = body.len() as i32;
     let out = match read.map_err(AppError::bad)? {

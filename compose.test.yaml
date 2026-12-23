@@ -27,6 +27,13 @@ services:
     environment: { MINIO_ROOT_USER: minio, MINIO_ROOT_PASSWORD: minio-secret }
     tmpfs: [/data]
     healthcheck: { test: [CMD, mc, ready, local], interval: 2s, retries: 30 }
+  # Speaks SQL Server's protocol and runs on both Intel and ARM. It has no client of its own, so the test waits for it.
+  sqlserver:
+    image: mcr.microsoft.com/azure-sql-edge:latest
+    environment: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: Test-passw0rd }
+  bigquery:
+    image: ghcr.io/goccy/bigquery-emulator:latest
+    command: --project=demo --dataset=shop --port=9050
   # A bucket of sample files, and a login that may only read.
   minio-files:
     image: minio/minio
@@ -65,6 +72,9 @@ services:
       ELMU_TEST_MARIADB: mariadb
       ELMU_TEST_MONGO: mongo
       ELMU_TEST_FILES: minio
+      ELMU_TEST_SQLSERVER: sqlserver
+      ELMU_TEST_BIGQUERY: bigquery
+      BIGQUERY_EMULATOR_HOST: bigquery:9050
       CARGO_TARGET_DIR: /target
     volumes: [".:/app", "cargo:/usr/local/cargo/registry", "target:/target"]
     depends_on:
@@ -73,6 +83,8 @@ services:
       mariadb: { condition: service_healthy }
       mongo: { condition: service_healthy }
       minio-files: { condition: service_completed_successfully }
+      sqlserver: { condition: service_started }
+      bigquery: { condition: service_started }
 volumes:
   cargo: { name: elmu-dev-cargo }
   target: { name: elmu-dev-target }

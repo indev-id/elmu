@@ -12,6 +12,9 @@ const ROWS: usize = 200;
 const COLUMNS: usize = 600;
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
+/// Messages an app may send in one request.
+const BATCH: usize = 50;
+
 pub async fn post(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
     let Some(token) = apps::bearer(&headers) else { return unauthorized(&app, false) };
     let caller = match apps::caller(&app, token).await {
@@ -22,6 +25,7 @@ pub async fn post(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Re
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else { return reply(json!(error(Value::Null, -32700, "That is not JSON."))) };
     let one = |m: &Value| handle(&app, &caller, m.clone());
     match msg {
+        Value::Array(list) if list.len() > BATCH => reply(json!(error(Value::Null, -32600, &format!("Send at most {BATCH} messages at once.")))),
         Value::Array(list) => {
             let mut out = vec![];
             for m in &list { if let Some(r) = one(m).await { out.push(r); } }
@@ -61,7 +65,7 @@ async fn handle(app: &App, c: &Caller, m: Value) -> Option<Value> {
             result(id, json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "elmu", "title": if name.is_empty() { "Elmu".into() } else { format!("Elmu · {name}") }, "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": "elmu", "title": if name.is_empty() { crate::brand::name() } else { format!("{} · {name}", crate::brand::name()) }, "version": env!("CARGO_PKG_VERSION") },
                 "instructions": INSTRUCTIONS,
             }))
         }
@@ -155,6 +159,7 @@ async fn call(app: &App, c: &Caller, name: &str, args: &Value) -> Result<Value, 
                 if !about.is_empty() { s += &format!("About the organisation: {about}\n"); }
             }
             s += crate::api::airules::section(&crate::api::airules::load(app).await.map_err(|e| e.1)?).trim_start();
+            s += &crate::api::reports::section(app, &srcs).await.map_err(|e| e.1)?;
             for src in &srcs {
                 s += &format!("\nSource “{}”\nQuery language: {}\n", src.label, dialect(src.kind, "run_query, as query,"));
                 if !src.description.trim().is_empty() { s += &format!("What it is for: {}\n", src.description.trim()); }
@@ -200,9 +205,10 @@ async fn call(app: &App, c: &Caller, name: &str, args: &Value) -> Result<Value, 
             let ms = start.elapsed().as_millis() as u64;
             auth::audit(&app.db, Some(c.user.id), "source.queried", json!({ "source": src.id, "sql": q, "ms": ms, "error": got.as_ref().err().map(|e| &e.1),
                 "cached": got.as_ref().is_ok_and(|g| g.1), "via": "app", "app": c.app, "connection": c.connection })).await;
-            let mut r = got.map_err(|e| e.1)?.0;
-            // The admin's rules for this source, after the database answers and before the app sees anything.
-            Applied::new(&src.rules).apply(&mut r);
+            // The admin's rules for this source, after the database answers and before the app sees anything. An error can quote a value too.
+            let rules = Applied::new(&src.rules);
+            let mut r = got.map_err(|e| rules.mask_text(&e.1))?.0;
+            rules.apply(&mut r);
             for v in r.rows.iter_mut().flatten() { shorten(v); }
             let mut out = json!({ "columns": r.columns, "rows": r.rows, "row_count": r.rows.len() });
             if r.truncated { out["note"] = format!("Only the first {} rows were read. Add up or filter in the query instead of reading more.", r.rows.len()).into(); }

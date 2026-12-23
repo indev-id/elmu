@@ -151,6 +151,7 @@ async fn sync(app: &App, id: Uuid) -> Result<()> {
         sqlx::query("update source_files set status = 'skipped', note = $3, passages = 0, read_etag = etag where source_id = $1 and key = any($2)").bind(id).bind(keys).bind(why).execute(&app.db).await?;
     }
 
+    let mask = std::sync::Arc::new(mask);
     // 4. Read them, a few at a time, saying how far it has got.
     let total = todo.len();
     sqlx::query("update sources set index_total = $2 where id = $1").bind(id).bind(total as i32).execute(&app.db).await?;
@@ -177,16 +178,21 @@ async fn sync(app: &App, id: Uuid) -> Result<()> {
 }
 
 /// Reads one document into passages. A file that cannot be read is marked with the reason, and is
-/// tried again only when it changes.
-async fn read_one(app: &App, store: &Store<'_>, id: Uuid, mask: &Applied, d: Doc) -> Result<()> {
+/// tried again only when it changes, or next time if it could not be downloaded.
+async fn read_one(app: &App, store: &Store<'_>, id: Uuid, mask: &std::sync::Arc<Applied>, d: Doc) -> Result<()> {
     let o = Object { key: d.object.clone(), size: d.size as u64, etag: d.etag.clone(), modified: None };
+    let mut fetched = false;
     let got = match store.download_up_to(&o, MAX_BYTES).await {
         Err(e) => Err(format!("Could not be downloaded: {}", e.1.trim_end_matches('.'))),
         Ok(bytes) => {
             let name = d.key.clone();
-            // Reading a PDF takes a while, so it runs away from the threads that answer requests.
-            let text = tokio::task::spawn_blocking(move || crate::files::text_of_capped(&name, &bytes, MAX_TEXT)).await.map_err(AppError::internal)?;
-            text.map(|t| passages(&mask.mask_text(&t)))
+            fetched = true;
+            let mask = mask.clone();
+            // Masking and splitting a long document takes a while, so it runs away from the threads that answer requests.
+            match crate::files::text_safely(&name, &bytes, MAX_TEXT).await {
+                Ok(t) => Ok(tokio::task::spawn_blocking(move || passages(&mask.mask_text(&t))).await.map_err(AppError::internal)?),
+                Err(e) => Err(e),
+            }
         }
     };
     let mut tx = app.db.begin().await?;
@@ -202,7 +208,11 @@ async fn read_one(app: &App, store: &Store<'_>, id: Uuid, mask: &Applied, d: Doc
                 .bind(id).bind(&d.key).bind(list.len() as i32).bind(&d.etag).execute(&mut *tx).await?;
         }
         Ok(_) => { mark(&mut tx, id, &d, "No text was found in it. A scanned page has none to read.").await?; }
-        Err(why) => { mark(&mut tx, id, &d, &why).await?; }
+        Err(why) => {
+            mark(&mut tx, id, &d, &why).await?;
+            // A download that failed may work next time, so it is tried again then.
+            if !fetched { sqlx::query("update source_files set read_etag = null where source_id = $1 and key = $2").bind(id).bind(&d.key).execute(&mut *tx).await?; }
+        }
     }
     tx.commit().await?;
     Ok(())
@@ -225,8 +235,8 @@ pub fn passages(text: &str) -> Vec<String> {
         if para.chars().count() <= PASSAGE { cur.push_str(para); cur.push_str("\n\n"); continue; }
         // A long paragraph is cut after a sentence, or failing that a space, near the passage length.
         let mut rest = para;
-        while rest.chars().count() > PASSAGE {
-            let limit = rest.char_indices().nth(PASSAGE).map_or(rest.len(), |(i, _)| i);
+        // Looks no further than one passage each time, so one very long paragraph does not take minutes.
+        while let Some((limit, _)) = rest.char_indices().nth(PASSAGE) {
             let window = &rest[..limit];
             let cut = window.rfind(". ").map(|i| i + 1).filter(|i| *i > limit / 2).or_else(|| window.rfind(char::is_whitespace).filter(|i| *i > limit / 2)).unwrap_or(limit);
             cur.push_str(rest[..cut].trim());

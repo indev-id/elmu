@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
+import { NAME, brand, type Look } from './brand'
+import { Component, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent as Press, type ReactNode } from 'react'
 import loaderSvg from '../../brand/elmu-loader.svg?raw'
 import logoSvg from '../../brand/elmu-logo.svg?raw'
 import markSvg from '../../brand/elmu-mark.svg?raw'
@@ -47,6 +48,8 @@ const ICONS = {
   chev: 'M7 10l5 5 5-5',
   bucket: 'M4.500 6.500c0-2.700 15-2.700 15 0l-1.800 12c-.300 2.300-11.100 2.300-11.400 0zM4.500 6.500c0 2.700 15 2.700 15 0',
   file: 'M6.500 3.500h7l4 4v13h-11zM13.500 3.500v4h4M9 13h6M9 16.500h6',
+  flag: 'M5.500 21V4M5.500 5c4-2.500 7 2 13 0v9c-6 2-9-2.500-13 0',
+  bookmark: 'M7 4h10v16l-5-4-5 4z',
   pause: 'M9 6v12M15 6v12',
   play: 'M8 5.500v13l10-6.500z',
   target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 16.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9M12 12.010V12',
@@ -100,9 +103,50 @@ export function useAction() {
 export function useLoad<T>(f: () => Promise<T>, key: string) {
   const [data, setData] = useState<T>()
   const [error, setError] = useState('')
-  const load = useCallback(() => f().then((d) => { setData(d); setError('') }, (e: Error) => setError(e.message)), [key])
-  useEffect(() => { setData(undefined); load() }, [load])
+  // Only the newest answer counts, so a slow one from before cannot replace it.
+  const asked = useRef(0)
+  const load = useCallback(() => {
+    const n = ++asked.current
+    return f().then((d) => { if (n === asked.current) { setData(d); setError('') } }, (e: Error) => { if (n === asked.current) setError(e.message) })
+  }, [key])
+  useEffect(() => { setData(undefined); setError(''); load(); return () => { asked.current++ } }, [load])
   return { data, error, load, setData }
+}
+
+/** A window over the page. It opens with the first box ready to type in, and a click outside closes it only
+ *  while nothing was typed, so a slip does not lose the words. */
+export function useDialog(busy?: boolean, focus = true) {
+  const box = useRef<HTMLDialogElement>(null)
+  const typed = useRef(false)
+  useEffect(() => {
+    if (box.current?.open) return
+    box.current?.showModal()
+    if (focus) box.current?.querySelector<HTMLElement>('textarea, input, select')?.focus()
+  }, [])
+  return { close: () => box.current?.close(), bind: { ref: box, onInput: () => { typed.current = true },
+    onPointerDown: (e: Press) => { if (e.target === box.current && !busy && !typed.current) box.current?.close() } } }
+}
+
+/** Shows a way forward when a page breaks, instead of an empty window. */
+export class Safe extends Component<{ children: ReactNode }, { broke: boolean }> {
+  state = { broke: false }
+  static getDerivedStateFromError() { return { broke: true } }
+  render() {
+    return this.state.broke ? <div className="empty" role="alert"><h1>This page stopped working</h1><p className="muted">Reload it to carry on. If {NAME} was just updated, that is all it needs.</p>
+      <button type="button" className="btn primary" onClick={() => location.reload()}>Reload</button></div> : this.props.children
+  }
+}
+
+/** A drawn picture as a small data: URL. Safari cannot write WebP, so there it is made smaller until it fits. */
+export function packed(c: HTMLCanvasElement): string {
+  const png = c.toDataURL('image/png')
+  if (png.length < 120_000) return png
+  const webp = c.toDataURL('image/webp', 0.9)
+  if (webp.startsWith('data:image/webp')) return webp
+  const half = document.createElement('canvas')
+  half.width = Math.max(1, Math.round(c.width * 0.7)); half.height = Math.max(1, Math.round(c.height * 0.7))
+  half.getContext('2d')!.drawImage(c, 0, 0, half.width, half.height)
+  return packed(half)
 }
 
 /** Grey shapes in the layout of the page that is loading, so nothing jumps when it arrives. */
@@ -143,17 +187,16 @@ export function Switch({ on, onChange, label, busy, children }: { on: boolean; o
 /** A window that asks before something is removed for good. The name must be typed, so it is never one stray click. */
 export function TypeToConfirm({ title, name, children, action, onConfirm, onClose, busy, error }: {
   title: string; name: string; children: ReactNode; action: string; onConfirm: () => void; onClose: () => void; busy?: boolean; error?: string }) {
-  const box = useRef<HTMLDialogElement>(null)
+  const box = useDialog(busy)
   const [typed, setTyped] = useState('')
-  useEffect(() => { box.current?.showModal() }, [])
   const ok = typed.trim() === name.trim()
-  return <dialog ref={box} className="confirm" aria-labelledby="confirm-title" onClose={onClose} onPointerDown={(e) => { if (e.target === box.current && !busy) box.current.close() }}>
+  return <dialog {...box.bind} className="confirm" aria-labelledby="confirm-title" onClose={onClose}>
     <form method="dialog" className="stack" onSubmit={(e) => { e.preventDefault(); if (ok && !busy) onConfirm() }}>
       <div className="confirm-head"><span className="danger-dot" aria-hidden><Icon name="trash" size={16} /></span><h2 id="confirm-title">{title}</h2></div>
       <div className="muted stack tight">{children}</div>
       <Field label={`Type “${name}” to confirm`} autoFocus autoComplete="off" spellCheck={false} value={typed} onValue={setTyped} />
       <Note>{error}</Note>
-      <div className="row end"><Button kind="text" disabled={busy} onClick={() => box.current?.close()}>Cancel</Button><Button kind="danger" type="submit" busy={busy} disabled={!ok}>{action}</Button></div>
+      <div className="row end"><Button kind="text" disabled={busy} onClick={box.close}>Cancel</Button><Button kind="danger" type="submit" busy={busy} disabled={!ok}>{action}</Button></div>
     </form>
   </dialog>
 }
@@ -174,7 +217,7 @@ export function Field({ label, help, wide, mono, value, onValue, aside, generate
   const [shown, setShown] = useState(false)
   const [made, setMade] = useState(false)
   const secret = p.type === 'password'
-  const note = made ? <>A strong password is filled in. Save it in your password manager. <Copy text={value} /></> : help
+  const note = made && value ? <>A strong password is filled in. Save it in your password manager. <Copy text={value} /></> : help
   const input = <input id={id} className={mono ? 'mono' : undefined} value={value} onChange={(e) => { onValue(e.target.value); setMade(false) }} aria-describedby={note ? id + 'h' : undefined}
     {...p} {...(secret ? { type: shown ? 'text' : 'password', spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off' } : {})} />
   return <div className={wide ? 'field wide' : 'field'}>
@@ -215,25 +258,46 @@ export const CodeBox = ({ text, label }: { text: string; label?: string }) =>
 
 // Inlined, so the dark strokes can follow the theme. These are our own files, never user content.
 const ART = { logo: logoSvg, mark: markSvg, loader: loaderSvg }
-export const Brand = ({ art, size, label }: { art: keyof typeof ART; size?: number; label?: string }) =>
+export const ElmuArt = ({ art, size, label }: { art: keyof typeof ART; size?: number; label?: string }) =>
   <span className="brand" style={size ? { height: size } : undefined} role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true} dangerouslySetInnerHTML={{ __html: ART[art].replace(/#180161/g, 'var(--logo)').replace(' role="img"', '') }} />
 
+/** A tile with the name's first letter, for a brand with no square logo. */
+const Letter = ({ name }: { name: string }) => <svg viewBox="0 0 32 32" aria-hidden><rect width="32" height="32" rx="9" fill="var(--fill)" /><text x="16" y="16.5" fill="#fff" fontSize="18" fontWeight="650" textAnchor="middle" dominantBaseline="central">{[...name][0]?.toUpperCase()}</text></svg>
+
+/** The brand an admin chose under Settings, in the places Elmu's own logo has. */
+export function OwnBrand({ look, art, size, label }: { look: Look; art: keyof typeof ART; size?: number; label?: string }) {
+  const wide = look.wordmark && !!look.logo
+  const picture = look.logo && (art === 'logo' || !wide) ? <img src={look.logo} alt="" /> : <Letter name={look.name} />
+  return <span className={art === 'loader' ? 'brand own pulsing' : 'brand own'} style={size ? { height: size } : undefined} role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    {picture}{art === 'logo' && !wide && <b>{look.name}</b>}</span>
+}
+const OWN = brand.logo !== '' || NAME !== 'Elmu'
+export const Brand = (p: { art: keyof typeof ART; size?: number; label?: string }) => OWN ? <OwnBrand look={brand} {...p} /> : <ElmuArt {...p} />
+
+/** Elmu's copyright and source, at the foot of every page. It stays whatever the brand is. */
+export const Copyright = ({ className = '' }: { className?: string }) =>
+  <p className={`copyright ${className}`}>© {new Date().getFullYear()} <a href="https://github.com/indev-id/elmu" target="_blank" rel="noopener noreferrer">Elmu</a></p>
+
 /** The logo's strokes as a wide, soft backdrop. */
-export const Backdrop = ({ tall }: { tall?: boolean }) => <div className="art" aria-hidden><svg viewBox="0 0 1200 460" preserveAspectRatio={tall ? 'xMidYMid slice' : 'none'}>
+export function Backdrop({ tall }: { tall?: boolean }) {
+  // Its own ids, so two on one page each keep their own colours.
+  const id = useId()
+  return <div className="art" aria-hidden><svg viewBox="0 0 1200 460" preserveAspectRatio={tall ? 'xMidYMid slice' : 'none'}>
   <defs>
-    <linearGradient id="a0" x1="0" y1="0" x2="1" y2="1"><stop style={{ stopColor: 'var(--w0)' }} /><stop offset=".55" style={{ stopColor: 'var(--w1)' }} /><stop offset="1" style={{ stopColor: 'var(--w2)' }} /></linearGradient>
-    <linearGradient id="a1" x1="0" y1=".6" x2="1" y2="0"><stop style={{ stopColor: 'var(--w3)' }} /><stop offset=".5" style={{ stopColor: 'var(--w4)' }} /><stop offset="1" style={{ stopColor: 'var(--w5)' }} /></linearGradient>
-    <linearGradient id="a2" x1="0" y1=".7" x2="1" y2="0"><stop style={{ stopColor: 'var(--w6)' }} /><stop offset=".55" style={{ stopColor: 'var(--w7)' }} /><stop offset="1" style={{ stopColor: 'var(--w8)' }} /></linearGradient>
-    <linearGradient id="a3" x1="0" y1=".5" x2="1" y2="0"><stop style={{ stopColor: 'var(--w9)' }} /><stop offset=".6" style={{ stopColor: 'var(--w10)' }} /><stop offset="1" style={{ stopColor: 'var(--w11)' }} /></linearGradient>
-    <filter id="soft" x="-10%" y="-20%" width="120%" height="140%"><feGaussianBlur stdDeviation="7" /></filter>
+    <linearGradient id={`${id}a0`} x1="0" y1="0" x2="1" y2="1"><stop style={{ stopColor: 'var(--w0)' }} /><stop offset=".55" style={{ stopColor: 'var(--w1)' }} /><stop offset="1" style={{ stopColor: 'var(--w2)' }} /></linearGradient>
+    <linearGradient id={`${id}a1`} x1="0" y1=".6" x2="1" y2="0"><stop style={{ stopColor: 'var(--w3)' }} /><stop offset=".5" style={{ stopColor: 'var(--w4)' }} /><stop offset="1" style={{ stopColor: 'var(--w5)' }} /></linearGradient>
+    <linearGradient id={`${id}a2`} x1="0" y1=".7" x2="1" y2="0"><stop style={{ stopColor: 'var(--w6)' }} /><stop offset=".55" style={{ stopColor: 'var(--w7)' }} /><stop offset="1" style={{ stopColor: 'var(--w8)' }} /></linearGradient>
+    <linearGradient id={`${id}a3`} x1="0" y1=".5" x2="1" y2="0"><stop style={{ stopColor: 'var(--w9)' }} /><stop offset=".6" style={{ stopColor: 'var(--w10)' }} /><stop offset="1" style={{ stopColor: 'var(--w11)' }} /></linearGradient>
+    <filter id={`${id}soft`} x="-10%" y="-20%" width="120%" height="140%"><feGaussianBlur stdDeviation="7" /></filter>
   </defs>
-  <path fill="url(#a0)" d="M0 0H1200V460H0z" />
-  <g filter="url(#soft)">
-    <path fill="url(#a1)" d="M-20 190C340 190 700 150 1000 -60H1260V120C900 290 420 300 -20 300z" />
-    <path fill="url(#a2)" d="M-20 262C420 272 860 210 1260 10V260C880 372 400 366 -20 366z" />
-    <path fill="url(#a3)" d="M-20 336C420 350 900 310 1260 168V480H-20z" />
+  <path fill={`url(#${id}a0)`} d="M0 0H1200V460H0z" />
+  <g filter={`url(#${id}soft)`}>
+    <path fill={`url(#${id}a1)`} d="M-20 190C340 190 700 150 1000 -60H1260V120C900 290 420 300 -20 300z" />
+    <path fill={`url(#${id}a2)`} d="M-20 262C420 272 860 210 1260 10V260C880 372 400 366 -20 366z" />
+    <path fill={`url(#${id}a3)`} d="M-20 336C420 350 900 310 1260 168V480H-20z" />
   </g>
 </svg></div>
+}
 
 /** A button that opens a small panel above itself. */
 /** `closeOnPick` shuts it once one of its buttons is pressed, for menus of plain actions. */

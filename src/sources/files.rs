@@ -27,8 +27,8 @@ const MAX_FILES: usize = 10_000;
 /// Spreadsheets and JSON are read into memory, so they stay small. DuckDB streams CSV and Parquet.
 const MAX_FILE: u64 = 100 * 1024 * 1024;
 const MAX_STREAMED: u64 = 20 * 1024 * 1024 * 1024;
-/// The most data one source may keep, in GB: `ELMU_FILES_MAX_GB`, 20 unless set.
-fn max_total() -> u64 { std::env::var("ELMU_FILES_MAX_GB").ok().and_then(|g| g.trim().parse::<u64>().ok()).filter(|g| *g > 0).unwrap_or(20) * 1024 * 1024 * 1024 }
+/// The most data one source may keep: set under Settings, 20 GB unless changed.
+fn max_total() -> u64 { crate::limits::now().files_max_gb as u64 * 1024 * 1024 * 1024 }
 /// Changing this loads every copy again.
 const ENGINE: &str = "duckdb-3";
 /// Most files listed in one source. Data files past `MAX_FILES` are left out of the copy.
@@ -152,7 +152,7 @@ pub async fn status(t: &Target, secret: &str) -> Result<DataStatus> {
 /// Starts checking the files in the background, unless that is already going on.
 pub fn reload(t: &Target, secret: &str) {
     let (gate, _) = lock(&copy_key(t, secret));
-    if let Ok(held) = gate.try_lock_owned() { let _ = start(t, secret, held); }
+    if let Ok(held) = gate.try_lock_owned() { drop(start(t, secret, held)); }
 }
 
 /// The tables as last loaded, without checking the files.
@@ -486,7 +486,7 @@ async fn ready(t: &Target, secret: &str, force: bool) -> Result<Ready> {
     let (gate, checked) = lock(&key);
     let have = read(&copy).await;
     if !force && let Some(m) = have {
-        if !checked.is_some_and(|c| c.elapsed() < FRESH) && let Ok(held) = gate.clone().try_lock_owned() { let _ = start(t, secret, held); }
+        if !checked.is_some_and(|c| c.elapsed() < FRESH) && let Ok(held) = gate.clone().try_lock_owned() { drop(start(t, secret, held)); }
         return Ok(Ready { copy, manifest: Some(m), loading: false });
     }
     let wait = if force { CHECK_WAIT } else { FIRST_WAIT };

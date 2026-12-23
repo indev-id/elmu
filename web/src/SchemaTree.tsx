@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
+import { NAME } from './brand'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { count, type Column, type Table } from './api'
 import { Button, Chip, Icon, Note } from './ui'
 import css from './Sources.module.css'
@@ -44,6 +45,7 @@ export function SchemaTree({ tables, onChange, explain, documents, bare }: { tab
   const stop = useRef<AbortController | null>(null)
   const latest = useRef(tables)
   latest.current = tables
+  useEffect(() => () => stop.current?.abort(), [])
 
   const q = find.trim().toLowerCase()
   const shown = useMemo(() => !q ? tables.map((t) => ({ t, cols: t.columns, hit: false }))
@@ -109,8 +111,8 @@ export function SchemaTree({ tables, onChange, explain, documents, bare }: { tab
             <Button kind="text" className="btn text small" onClick={() => stop.current?.abort()}>Stop</Button></div>
         : <span className={css.popwrap}><Button kind="plain" className={`btn plain ${css['ai-btn']}`} disabled={!shared.length} aria-describedby="explain-pop" onClick={() => draft(shared)}><Icon name="spark" size={15} />Explain with AI</Button>
             <div className={css.explainpop} id="explain-pop" role="tooltip"><b><Icon name="spark" size={14} />Explain with AI</b>
-              {documents ? <p>Drafts a short note for each shared collection: what one document stands for, and what its fields mean. Elmu’s AI reads these notes before it writes a query, so answers come out right.</p>
-                : <p>Drafts a short note for each shared table, and for columns whose names don’t say what they hold. Elmu’s AI reads these notes before it writes a query, so answers come out right.</p>}
+              {documents ? <p>Drafts a short note for each shared collection: what one document stands for, and what its fields mean. {NAME}’s AI reads these notes before it writes a query, so answers come out right.</p>
+                : <p>Drafts a short note for each shared table, and for columns whose names don’t say what they hold. {NAME}’s AI reads these notes before it writes a query, so answers come out right.</p>}
               <ul><li><Icon name="eye" size={13} />Your AI reads the names, types and 3 example {documents ? 'documents of each collection. Private fields' : 'rows of each table. Masked columns'} stay hidden.</li>
                 <li><Icon name="pen" size={13} />Notes you wrote are kept. Drafts are tagged AI until you edit them.</li>
                 <li><Icon name="check" size={13} />Nothing is saved until you save.</li></ul></div></span>)}

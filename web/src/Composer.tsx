@@ -1,3 +1,4 @@
+import { NAME } from './brand'
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import type { SourceRow } from './api'
 import { SourceLogo, brandLabel, brandOf } from './catalog'
@@ -30,7 +31,9 @@ export function Composer({ sources, off, setOff, busy, stopping, follow, onAsk, 
   // While an answer is being written, a new question waits its turn.
   const can = on.length > 0 && !loading && (!empty || ready.length > 0)
 
-  useEffect(() => () => files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview)), []) // eslint-disable-line react-hooks/exhaustive-deps
+  const held = useRef(files)
+  held.current = files
+  useEffect(() => () => held.current.forEach((f) => f.preview && URL.revokeObjectURL(f.preview)), [])
 
   const send = (e?: FormEvent) => {
     e?.preventDefault()
@@ -137,7 +140,7 @@ function SourcePicker({ sources, off, setOff }: { sources: SourceRow[]; off: Set
       <div className={css.pickhead}><b>Ask about</b><small>{on.length} of {sources.length}</small></div>
       {sources.length > 6 && <label className="findbox small"><Icon name="search" size={14} /><span className="sr">Find a source</span><input type="search" autoFocus placeholder="Find a source" value={find} onChange={(e) => setFind(e.target.value)} /></label>}
       <button type="button" className={`${css.pickrow} all`} role="menuitemcheckbox" aria-checked={all} onClick={() => setOff(new Set())}>
-        <span className={`logo ${css.allmark}`} aria-hidden><Icon name="db" size={16} /></span><span className={css.pname2}><b>All sources</b><small>Elmu picks the right ones for each question</small></span><Check on={all} />
+        <span className={`logo ${css.allmark}`} aria-hidden><Icon name="db" size={16} /></span><span className={css.pname2}><b>All sources</b><small>{NAME} picks the right ones for each question</small></span><Check on={all} />
       </button>
       <div className={css.pickrule} />
       <div className={css.picklist}>{list.map((s) => { const b = brandOf(s.brand, s.kind); const yes = !off.has(s.id); return <div key={s.id} className={css.pickline}>

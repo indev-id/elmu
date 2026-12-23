@@ -56,3 +56,4 @@
 .phead[draggable='true'] :global(.pname) { cursor: pointer; }
 .phead[draggable='true']:active :global(.pname) { cursor: grabbing; }
 .version { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+.badge { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--fill); color: #fff; font-size: 11.5px; font-weight: 600; line-height: 20px; text-align: center; }

@@ -1,3 +1,4 @@
+import { NAME } from './brand'
 import { useRef, useState } from 'react'
 import { api, type AiRule, type RuleKind, type WebSettings, type WebVia, type WebSites } from './api'
 import { Button, Field, Icon, Note, Switch, useAction, type IconName } from './ui'
@@ -5,7 +6,7 @@ import src from './Sources.module.css'
 import css from './Engine.module.css'
 
 const KINDS: { kind: RuleKind; icon: IconName; title: string; sub: string; placeholder: string }[] = [
-  { kind: 'scope', icon: 'target', title: 'What Elmu is for', sub: 'Keep answers to a topic. Anything else is politely declined.', placeholder: 'e.g. Only answer questions about our shop: sales, stock, customers and staff.' },
+  { kind: 'scope', icon: 'target', title: `What ${NAME} is for`, sub: 'Keep answers to a topic. Anything else is politely declined.', placeholder: 'e.g. Only answer questions about our shop: sales, stock, customers and staff.' },
   { kind: 'never', icon: 'ban', title: 'Something it must never do', sub: 'Topics, advice or actions that are off limits.', placeholder: 'e.g. Never give legal, medical or investment advice.' },
   { kind: 'answer', icon: 'chat', title: 'How to answer', sub: 'Definitions, tone, language and format.', placeholder: 'e.g. Revenue means paid orders only, without refunds.' },
 ]
@@ -37,7 +38,7 @@ export function AiRules({ saved, onSaved }: { saved: AiRule[]; onSaved: () => Pr
 
   return <section className="stack">
     <div className={src.rulesintro}>
-      <div><h2>Rules for the AI</h2><p className="muted">What Elmu is for, what it must never do and how it answers. The AI follows them in every answer, here and in apps connected under Developers.</p></div>
+      <div><h2>Rules for the AI</h2><p className="muted">What {NAME} is for, what it must never do and how it answers. The AI follows them in every answer, here and in apps connected under Developers.</p></div>
       {rules.length > 0 && <small className="muted">{on} of {rules.length} on</small>}
     </div>
     <p className={`muted ${css.hintline}`}><Icon name="shield" size={13} /> Rules guide the AI, but they are not a lock. To keep data from being seen at all, mask the column or add a privacy rule to the source.</p>

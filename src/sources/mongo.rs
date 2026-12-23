@@ -29,6 +29,8 @@ const FORBIDDEN: &[&str] = &[
     "$out", "$merge", "$where", "$function", "$accumulator", "$graphLookup", "$documents", "$currentOp", "$collStats", "$indexStats",
     "$listSessions", "$listLocalSessions", "$planCacheStats", "$changeStream", "$changeStreamSplitLargeEvent", "$search", "$searchMeta",
     "$vectorSearch", "$listSearchIndexes", "$queryStats", "$shardedDataDistribution", "$listSampledQueries", "$listClusterCatalog",
+    // Search results can quote the text they matched, masked or not.
+    "$meta",
 ];
 /// What a read-only login may do. Anything else means it can change something.
 const READ_ACTIONS: &[&str] = &[
@@ -51,6 +53,7 @@ pub fn rewrite(text: &str, allowed: &[Table]) -> Res<Plan> {
     let collection = v["collection"].as_str().ok_or("Say which collection to read, as \"collection\".")?;
     let stages = v["pipeline"].as_array().ok_or("Put the stages in a list called \"pipeline\".")?;
     if let Some(k) = forbidden(&v["pipeline"]) { return Err(format!("{k} is not allowed. Elmu only reads.")); }
+    if let Some(p) = unseen(&v["pipeline"], allowed) { return Err(format!("“{p}” looks personal and is not a field Elmu knows, so it cannot be read. If it is a name you gave a total, choose another.")); }
     let table = find(allowed, collection)?;
     let mut pipeline = masking(table);
     pipeline.extend(check_pipeline(stages, allowed, false)?);
@@ -66,6 +69,28 @@ fn forbidden(v: &Value) -> Option<String> {
     match v {
         Value::Object(m) => m.iter().find_map(|(k, v)| if FORBIDDEN.contains(&k.as_str()) { Some(k.clone()) } else { forbidden(v) }),
         Value::Array(a) => a.iter().find_map(forbidden),
+        _ => None,
+    }
+}
+
+/// A path that looks personal, which no collection has as a field that may be read. Only some documents are looked at to
+/// learn the fields, so a rare one is unknown, unmasked, and refused here instead.
+fn unseen(v: &Value, allowed: &[Table]) -> Option<String> {
+    let odd = |path: &str| path.split('.').any(pii::looks_personal) && !allowed.iter().flat_map(|t| &t.columns).any(|c| c.name == path);
+    match v {
+        Value::String(s) => {
+            let path = s.strip_prefix("$$ROOT.").or(s.strip_prefix("$$CURRENT.")).or(s.strip_prefix('$'))?;
+            (!path.starts_with('$') && odd(path)).then(|| path.to_string())
+        }
+        Value::Array(a) => a.iter().find_map(|v| unseen(v, allowed)),
+        Value::Object(m) => m.iter().find_map(|(k, v)| {
+            if k == "$literal" { return None; }
+            if k == "$getField" {
+                let f = v.as_str().or(v["field"].as_str()).or(v["field"]["$literal"].as_str()).or(v["$literal"].as_str());
+                match f { Some(f) if !odd(f) => {} Some(f) => return Some(f.to_string()), None => return Some("$getField".into()) }
+            }
+            unseen(v, allowed)
+        }),
         _ => None,
     }
 }
@@ -105,6 +130,13 @@ fn lookup(body: &Value, allowed: &[Table]) -> Res<Value> {
     let mut m = body.as_object().cloned().ok_or("$lookup takes an object.")?;
     let from = m.get("from").and_then(Value::as_str).ok_or("$lookup needs \"from\", a collection name.")?;
     let t = find(allowed, from)?;
+    // The database matches this one against the real values, before the masking inside the join.
+    if let Some(f) = m.get("foreignField") {
+        let f = f.as_str().ok_or("\"foreignField\" is the name of a field.")?;
+        let within = |a: &str, b: &str| a == b || a.strip_prefix(b).is_some_and(|r| r.starts_with('.'));
+        let known = t.columns.iter().any(|c| c.name == f);
+        if t.columns.iter().any(|c| c.masked && (within(f, &c.name) || within(&c.name, f))) || (!known && f.split('.').any(pii::looks_personal)) { return Err(format!("“{f}” is masked, so it cannot be used to join.")); }
+    }
     let given = match m.get("pipeline") { None => vec![], Some(p) => p.as_array().cloned().ok_or("The $lookup pipeline must be a list.")? };
     m.insert("pipeline".into(), joined(t, &given, allowed)?);
     Ok(Value::Object(m))
@@ -240,7 +272,12 @@ pub async fn inspect(t: &Target, password: &str) -> Result<Inspection> {
         if let Ok(mut docs) = coll.aggregate([doc! { "$sample": { "size": SAMPLE } }]).max_time(Duration::from_secs(10)).await {
             while let Ok(Some(d)) = docs.try_next().await { walk(&d, "", 0, &mut fields); }
         }
-        let columns = fields.into_iter().take(MAX_FIELDS).map(|(name, kind)| Column { masked: false, name, kind, note: String::new(), range: None }).collect();
+        // Of too many fields, the personal ones are always kept, since a field Elmu does not know is not masked.
+        let mut fields: Vec<(String, String)> = fields.into_iter().collect();
+        fields.sort_by_key(|(n, _)| !n.split('.').any(pii::looks_personal));
+        fields.truncate(MAX_FIELDS);
+        fields.sort();
+        let columns = fields.into_iter().map(|(name, kind)| Column { masked: false, name, kind, note: String::new(), range: None }).collect();
         tables.push(Table { schema: t.database.clone(), name, approx_rows, columns, note: String::new() });
     }
     Ok(Inspection { checks, tables, documents: None, origins: Default::default() })
@@ -296,8 +333,11 @@ pub async fn query(t: &Target, password: &str, plan: Plan, max: usize) -> Result
         .max_time(Duration::from_secs(QUERY_SECONDS)).allow_disk_use(false).batch_size(500).await.map_err(query_error)?;
     let mut docs = vec![];
     let mut got = Collector::new(max);
+    let mut size = 0;
     while let Some(d) = cursor.try_next().await.map_err(query_error)? {
+        size += heft(&Bson::Document(d.clone()));
         docs.push(d);
+        if size > super::MAX_BYTES { got.out.truncated = true; break; }
         if docs.len() > got.max_rows { break; }
     }
     // Columns are the top-level fields, in the order they first appear.
@@ -308,6 +348,11 @@ pub async fn query(t: &Target, password: &str, plan: Plan, max: usize) -> Result
         if !got.push(row) { break; }
     }
     Ok(got.out)
+}
+
+/// Roughly how much memory a value takes.
+fn heft(v: &Bson) -> usize {
+    16 + match v { Bson::String(s) => s.len(), Bson::Binary(b) => b.bytes.len(), Bson::Document(d) => d.iter().map(|(k, v)| k.len() + heft(v)).sum(), Bson::Array(a) => a.iter().map(heft).sum(), _ => 0 }
 }
 
 /// Text under a field that looks personal is masked here too, for fields the sample did not see.
@@ -332,6 +377,8 @@ fn value(key: &str, v: &Bson) -> Value {
 
 fn scrub(v: Value) -> Value {
     match v {
+        // $objectToArray turns a field into its name and value.
+        Value::Object(mut m) if m.len() == 2 && m.contains_key("v") && m.get("k").and_then(Value::as_str).is_some_and(pii::looks_personal) => { m.insert("v".into(), MASK.into()); Value::Object(m) }
         Value::Object(m) => Value::Object(m.into_iter().map(|(k, v)| {
             let v = if matches!(v, Value::String(_)) && pii::looks_personal(&k) { Value::String(MASK.into()) } else { scrub(v) };
             (k, v)
@@ -399,6 +446,17 @@ mod tests {
             r#"{"collection": "orders", "pipeline": [{"$match": {}, "$out": "x"}]}"#, r#"{"collection": "orders", "pipeline": [{"$facet": {"a": [{"$facet": {}}]}}]}"#,
             r#"{"collection": "orders", "pipeline": [{"$facet": {"a": [{"$out": "x"}]}}]}"#, r#"{"collection": "orders", "pipeline": [{"$documents": [{"a": 1}]}]}"#,
         ] { assert!(run(q).is_err(), "let through: {q}"); }
+    }
+
+    #[test]
+    fn masked_values_cannot_be_reached_another_way() {
+        for p in [r#"[{"$lookup": {"from": "people", "localField": "guess", "foreignField": "email", "as": "x"}}]"#, r#"[{"$lookup": {"from": "people", "localField": "g", "foreignField": "contact.phone", "as": "x"}}]"#,
+            r#"[{"$lookup": {"from": "orders", "localField": "g", "foreignField": "customer", "as": "x"}}]"#, r#"[{"$project": {"a": {"$meta": "textScore"}}}]"#, r#"[{"$project": {"a": "$home_phone"}}]"#, r#"[{"$project": {"a": "$$ROOT.home_phone"}}]"#,
+            r#"[{"$project": {"a": {"$getField": "home_phone"}}}]"#, r#"[{"$project": {"a": {"$getField": {"field": {"$concat": ["home_", "phone"]}, "input": "$$ROOT"}}}}]"#] {
+            assert!(run(&format!(r#"{{"collection": "orders", "pipeline": {p}}}"#)).is_err(), "let through: {p}");
+        }
+        for p in [r#"[{"$group": {"_id": "$customer.email", "n": {"$sum": 1}}}]"#, r#"[{"$match": {"total": {"$gt": 1}}}, {"$project": {"a": {"$getField": "total"}}}]"#] { assert!(run(&format!(r#"{{"collection": "orders", "pipeline": {p}}}"#)).is_ok(), "{p}"); }
+        assert_eq!(scrub(serde_json::json!([{ "k": "email", "v": "a@b.c" }, { "k": "n", "v": "x" }])), serde_json::json!([{ "k": "email", "v": MASK }, { "k": "n", "v": "x" }]));
     }
 
     #[test]

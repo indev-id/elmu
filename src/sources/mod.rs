@@ -1,5 +1,6 @@
 //! Sources Elmu reads: SQL databases, MongoDB, and files in S3-style storage. It only ever reads them,
 //! and every query passes through a gate first: [`guard`] for SQL, [`mongo::rewrite`] for MongoDB.
+mod bigquery;
 mod duck;
 pub mod files;
 pub mod guard;
@@ -13,6 +14,7 @@ pub mod pii;
 mod postgres;
 pub mod rules;
 pub mod sample;
+mod sqlserver;
 
 pub use guard::MASK;
 
@@ -31,15 +33,15 @@ pub const TABLE_NOTE: usize = 600;
 pub const COLUMN_NOTE: usize = 300;
 
 /// `Files` are CSV, JSON and Excel files in S3 or storage that speaks its API. Elmu copies them into a
-/// private SQLite file and queries the copy.
+/// private DuckDB file and queries the copy.
 #[derive(Clone, Copy, PartialEq, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Kind { Postgres, Mysql, Mongodb, Files }
+pub enum Kind { Postgres, Mysql, Sqlserver, Bigquery, Mongodb, Files }
 impl Kind {
-    pub fn as_str(self) -> &'static str { match self { Self::Postgres => "postgres", Self::Mysql => "mysql", Self::Mongodb => "mongodb", Self::Files => "files" } }
+    pub fn as_str(self) -> &'static str { match self { Self::Postgres => "postgres", Self::Mysql => "mysql", Self::Sqlserver => "sqlserver", Self::Bigquery => "bigquery", Self::Mongodb => "mongodb", Self::Files => "files" } }
     pub fn parse(s: &str) -> Result<Self> {
         match s {
-            "postgres" => Ok(Self::Postgres), "mysql" => Ok(Self::Mysql), "mongodb" => Ok(Self::Mongodb), "files" => Ok(Self::Files),
+            "postgres" => Ok(Self::Postgres), "mysql" => Ok(Self::Mysql), "sqlserver" => Ok(Self::Sqlserver), "bigquery" => Ok(Self::Bigquery), "mongodb" => Ok(Self::Mongodb), "files" => Ok(Self::Files),
             _ => Err(AppError::internal(format!("unknown source kind {s}"))),
         }
     }
@@ -53,7 +55,8 @@ impl Kind {
 #[serde(rename_all = "lowercase")]
 pub enum Tls { #[default] Prefer, Require, Verify }
 
-/// Where a source is. For files, `database` is the bucket and `user` the access key ID.
+/// Where a source is. For BigQuery, `database` is the dataset, with its project in front when that is not the
+/// key's own, and `user` the service account; its password is the whole key file. For files, `database` is the bucket and `user` the access key ID.
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Target {
     pub host: String,
@@ -82,11 +85,13 @@ pub struct Target {
 
 impl Target {
     pub fn clean(mut self, kind: Kind) -> Result<Self> {
-        let (db, user) = match kind { Kind::Files => ("bucket", "access key ID"), _ => ("database", "user") };
+        if kind == Kind::Bigquery { self.host = bigquery::HOST.into(); self.port = 443; self.tls = Tls::Verify; }
+        let (db, user) = match kind { Kind::Files => ("bucket", "access key ID"), Kind::Bigquery => ("dataset", "service account"), _ => ("database", "user") };
         for (what, v) in [("host", &mut self.host), (db, &mut self.database), (user, &mut self.user)] {
             *v = v.trim().to_string();
             if v.is_empty() || v.len() > 255 || v.chars().any(char::is_control) { return Err(AppError::bad(format!("Enter the {what}."))); }
         }
+        if kind == Kind::Bigquery && !bigquery::is_dataset(&self.database) { return Err(AppError::bad("Write the dataset as it is in BigQuery, such as sales or my-project.sales.")); }
         // A path here would mean a local socket on Elmu's own machine.
         if self.host.contains(['/', '\\', '@', '?', '#']) || self.host.contains("://") { return Err(AppError::bad("Enter the host name only, without a path.")); }
         let plain = |s: &str, max: usize| s.len() <= max && !s.chars().any(char::is_control);
@@ -113,6 +118,7 @@ impl Target {
     pub fn place(&self, kind: Kind) -> String {
         match kind {
             Kind::Files => format!("{}/{}", self.database, self.prefix),
+            Kind::Bigquery => self.database.clone(),
             _ if self.srv => format!("{}/{}", self.host, self.database),
             _ => format!("{}:{}/{}", self.host, self.port, self.database),
         }
@@ -181,13 +187,18 @@ impl Inspection {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Rows { pub columns: Vec<String>, pub rows: Vec<Vec<Value>>, pub truncated: bool }
 
+/// Roughly how much memory a value takes, what is nested in it included.
+pub fn weight(v: &Value) -> usize {
+    16 + match v { Value::String(s) => s.len(), Value::Array(a) => a.iter().map(weight).sum(), Value::Object(o) => o.iter().map(|(k, v)| k.len() + weight(v)).sum(), _ => 0 }
+}
+
 /// Collects rows until a cap is reached.
 struct Collector { out: Rows, bytes: usize, max_rows: usize }
 impl Collector {
     fn new(max_rows: usize) -> Self { Self { out: Rows::default(), bytes: 0, max_rows: max_rows.min(MAX_ROWS) } }
     /// Returns false once no more rows are wanted.
     fn push(&mut self, row: Vec<Value>) -> bool {
-        self.bytes += row.iter().map(|v| v.as_str().map_or(8, str::len)).sum::<usize>();
+        self.bytes += row.iter().map(weight).sum::<usize>();
         if self.out.rows.len() >= self.max_rows || self.bytes > MAX_BYTES { self.out.truncated = true; return false; }
         self.out.rows.push(row);
         true
@@ -207,10 +218,12 @@ pub async fn inspect(kind: Kind, t: &Target, password: &str) -> Result<Inspectio
         let mut i = match kind {
             Kind::Postgres => postgres::inspect(t, password).await?,
             Kind::Mysql => mysql::inspect(t, password).await?,
+            Kind::Sqlserver => Box::pin(sqlserver::inspect(t, password)).await?,
+            Kind::Bigquery => bigquery::inspect(t, password).await?,
             Kind::Mongodb => mongo::inspect(t, password).await?,
             Kind::Files => files::inspect(t, password).await?,
         };
-        tidy(&mut i);
+        tidy(kind, &mut i);
         Ok(i)
     }).await
 }
@@ -218,17 +231,18 @@ pub async fn inspect(kind: Kind, t: &Target, password: &str) -> Result<Inspectio
 /// The tables a file source loaded last, without checking its files again.
 pub async fn loaded_files(t: &Target, password: &str) -> Result<Inspection> {
     let mut i = files::loaded(t, password).await?;
-    tidy(&mut i);
+    tidy(Kind::Files, &mut i);
     Ok(i)
 }
 
 /// Odd names could confuse quoting, so such tables and columns are left out. Columns that look personal start masked.
-fn tidy(i: &mut Inspection) {
-    let plain = |s: &str| !s.is_empty() && !s.contains(['"', '`', '\'', '\\', '\0']);
+fn tidy(kind: Kind, i: &mut Inspection) {
+    // SQL Server also quotes with brackets, which the guard refuses in a name.
+    let plain = |s: &str| !s.is_empty() && !s.contains(['"', '`', '\'', '\\', '\0', '\n']) && !(matches!(kind, Kind::Sqlserver | Kind::Bigquery) && s.contains(['[', ']']));
     for t in &mut i.tables {
         t.columns.retain(|c| plain(&c.name));
         t.note = clean_note(&t.note, TABLE_NOTE);
-        for c in &mut t.columns { c.masked = pii::looks_personal(&c.name); c.note = clean_note(&c.note, COLUMN_NOTE); }
+        for c in &mut t.columns { c.masked = c.masked || pii::looks_personal(&c.name); c.note = clean_note(&c.note, COLUMN_NOTE); }
     }
     i.tables.retain(|t| plain(&t.schema) && plain(&t.name) && !t.columns.is_empty());
 }
@@ -238,9 +252,10 @@ fn tidy(i: &mut Inspection) {
 /// source's address, its tables and what is masked, so a change to any of them is a miss. Privacy rules are
 /// applied after this, so they always hold.
 #[derive(Default)]
-pub struct Cache(Mutex<HashMap<[u8; 32], (Instant, Arc<Rows>)>>);
+pub struct Cache(Mutex<HashMap<[u8; 32], (Instant, Arc<Rows>, usize)>>);
 pub const CACHE_FOR: Duration = Duration::from_secs(300);
 const CACHE_ENTRIES: usize = 300;
+const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Like `query`, and says whether the result came from the cache.
 #[allow(clippy::too_many_arguments)]
@@ -248,12 +263,13 @@ pub async fn query_cached(cache: &Cache, id: Uuid, kind: Kind, t: &Target, passw
     let key: [u8; 32] = Sha256::new().chain_update(id.as_bytes())
         .chain_update(serde_json::to_vec(&(kind, t, allowed, text.trim(), max_rows)).unwrap_or_default()).finalize().into();
     let lock = || cache.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, r)) = lock().get(&key) && at.elapsed() < CACHE_FOR { return Ok(((**r).clone(), true)); }
+    if let Some((at, r, _)) = lock().get(&key) && at.elapsed() < CACHE_FOR { return Ok(((**r).clone(), true)); }
     let r = query(kind, t, password, allowed, text, max_rows).await?;
+    let size = r.rows.iter().flatten().map(weight).sum::<usize>();
     let mut m = lock();
-    m.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
-    if m.len() >= CACHE_ENTRIES && let Some(k) = m.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| *k) { m.remove(&k); }
-    m.insert(key, (Instant::now(), Arc::new(r.clone())));
+    m.retain(|_, (at, ..)| at.elapsed() < CACHE_FOR);
+    while (m.len() >= CACHE_ENTRIES || m.values().map(|x| x.2).sum::<usize>() + size > CACHE_BYTES) && let Some(k) = m.iter().min_by_key(|(_, (at, ..))| *at).map(|(k, _)| *k) { m.remove(&k); }
+    m.insert(key, (Instant::now(), Arc::new(r.clone()), size));
     Ok((r, false))
 }
 
@@ -294,7 +310,7 @@ pub fn login_key(t: &Target, password: &str) -> [u8; 32] {
     Sha256::new().chain_update(serde_json::to_vec(t).unwrap_or_default()).chain_update([0]).chain_update(password.as_bytes()).finalize().into()
 }
 /// Closes idle connections to every kind of source.
-pub fn sweep() { postgres::sweep(); mysql::sweep(); mongo::sweep(); }
+pub fn sweep() { postgres::sweep(); mysql::sweep(); sqlserver::sweep(); mongo::sweep(); }
 
 /// How many lookups may run on one source at the same time. More wait their turn, so a busy team, or a
 /// connected app, cannot crowd someone's database.
@@ -325,6 +341,8 @@ pub async fn query(kind: Kind, t: &Target, password: &str, allowed: &[Table], te
         match kind {
             Kind::Postgres => postgres::query(t, password, safe, max_rows).await,
             Kind::Mysql => mysql::query(t, password, safe, max_rows).await,
+            Kind::Sqlserver => Box::pin(sqlserver::query(t, password, safe, max_rows)).await,
+            Kind::Bigquery => bigquery::query(t, password, safe, max_rows).await,
             Kind::Files | Kind::Mongodb => unreachable!("handled above"),
         }
     }).await
@@ -334,6 +352,7 @@ pub async fn query(kind: Kind, t: &Target, password: &str, allowed: &[Table], te
 pub fn first_rows(kind: Kind, t: &Table, n: usize) -> String {
     match kind {
         Kind::Mongodb => serde_json::json!({ "collection": t.name, "pipeline": [{ "$limit": n }] }).to_string(),
+        Kind::Sqlserver => guard::select_all(kind, t).replacen("SELECT", &format!("SELECT TOP {n}"), 1),
         _ => format!("{} LIMIT {n}", guard::select_all(kind, t)),
     }
 }

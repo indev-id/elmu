@@ -6,6 +6,7 @@ and answers the same way every time, so the tests never depend on a real model o
 - A question containing "slowly" streams its answer over about half a minute, so a test can stop it.
 - A question containing "online" searches the web with Elmu's search_web, then answers from what it found.
 - "What are your rules?" lists the admin's rules that came with the instructions.
+- "What are your corrections?" lists the corrections an admin wrote.
 - Any other question looks up the stores, then answers and suggests one question to ask next.
 
 It also stands in for a SearXNG server: GET /search?format=json returns two results, whatever was searched.
@@ -88,11 +89,17 @@ def self_answer(b, msgs, w):
         said = system.split('Rules from the admin', 1)[1] if 'Rules from the admin' in system else ''
         rules = [l[2:] for l in said.splitlines() if l.startswith('- ')]
         w(chunk({'content': 'Rules I follow: ' + ('; '.join(rules) if rules else 'none') + '.'})); w(chunk({}, 'stop', True)); return
+    if 'your corrections' in question:
+        said = system.split('Corrections from the admin', 1)[1] if 'Corrections from the admin' in system else ''
+        fixes = [l[2:] for l in said.splitlines() if l.startswith('- ')]
+        w(chunk({'content': 'Corrections I follow: ' + ('; '.join(fixes) if fixes else 'none') + '.'})); w(chunk({}, 'stop', True)); return
     if 'online' in question and 'search_web' in tools:
         if last.get('role') != 'tool':
             w(call('search_web', {'query': 'hiking boots prices'})); w(chunk({}, 'tool_calls', True)); return
         w(chunk({'content': 'Good hiking boots cost about **$150**, according to example.com.'})); w(chunk({}, 'stop', True)); return
     if last.get('role') == 'tool' or 'run_query' not in tools:
+        # A saved question comes with the lookups of the answer it was saved from.
+        if 'saved question, asked again' in question and 'from shop.stores' in question: w(chunk({'content': 'Asked again, looked up as before. '}))
         w(chunk({'content': 'Trailhead has **4 stores**: Online, Boulder flagship, Portland and Salt Lake City.'}))
         if 'suggest_next' in tools and not any(c.get('function', {}).get('name') == 'suggest_next' for m in msgs for c in (m.get('tool_calls') or [])):
             w(call('suggest_next', {'questions': ['Which store sold the most last year?']}))

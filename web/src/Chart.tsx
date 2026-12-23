@@ -32,7 +32,8 @@ export function Chart({ spec, columns, rows }: { spec: ChartSpec; columns: strin
   const at = (c: string) => columns.indexOf(c)
   const x = labels(rows.map((r) => r[at(spec.x)] ?? null))
   // One series takes the colour the AI picked; several always take the palette in order, so each keeps its colour.
-  const series: Series[] = spec.y.map((name, i) => ({ name: words(name), color: spec.y.length === 1 ? colorOf(spec.color) : colorOf(PALETTE[i]), values: rows.map((r) => { const v = r[at(name)]; return v === null || v === undefined ? null : Number(v) }) }))
+  const series: Series[] = spec.y.map((name, i) => ({ name: words(name), color: spec.y.length === 1 ? colorOf(spec.color) : colorOf(PALETTE[i]), values: rows.map((r) => { const v = r[at(name)]; return v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v) }) }))
+  if (!series.some((s) => s.values.some((v) => v !== null))) return <p className="muted">There are no numbers to draw here. The table shows what came back.</p>
   return <div className="chart">
     {series.length > 1 && <div className={css.legend}>{series.map((s) => <span key={s.name}><i className={spec.kind} style={{ background: s.color }} />{s.name}</span>)}</div>}
     {spec.kind === 'bar' ? <Bars x={x} series={series} /> : <Lines x={x} series={series} title={spec.title} />}
@@ -58,7 +59,7 @@ function ticks(min: number, max: number) {
   if (min === max) { max += Math.abs(max) || 1 }
   const raw = (max - min) / 4
   const p = 10 ** Math.floor(Math.log10(raw))
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw)!
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? raw
   const out: number[] = []
   for (let i = Math.floor(min / step); ; i++) { out.push(Number((i * step).toPrecision(12))); if (i * step >= max) return out }
 }

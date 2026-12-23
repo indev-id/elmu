@@ -153,7 +153,7 @@ pub async fn add_file(State(app): State<App>, Admin(u): Admin, Path(id): Path<Uu
     exists.ok_or_else(|| AppError::not_found("That chat widget is gone."))?;
     let raw = headers.get("x-file-name").and_then(|v| v.to_str().ok()).unwrap_or("document");
     let name = plain(&urldecode(raw), 160, false);
-    let read = { let (n, b) = (name.clone(), body.clone()); tokio::task::spawn_blocking(move || files::read(&n, &b)).await.map_err(AppError::internal)? };
+    let read = files::read(&name, &body).await;
     let text = match read.map_err(AppError::bad)? {
         Upload::Document { text, .. } => body_text(&text),
         Upload::Image { .. } => return Err(AppError::bad("Add documents, such as PDF, Word or text files. Images cannot be read into knowledge.")),

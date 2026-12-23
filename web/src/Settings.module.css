@@ -1,0 +1,47 @@
+/* Settings: the overview and each part's page. Class names here are local to these files; shared ones are written :global(). */
+.crumb { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 6px; color: var(--muted); font-size: 13px; text-decoration: none; }
+.crumb svg { transform: rotate(90deg); }
+.crumb:hover { color: var(--ink); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.card { display: flex; align-items: flex-start; gap: 14px; padding: 18px; border-radius: 16px; background: var(--soft); color: var(--ink); text-decoration: none; transition: background-color .15s, box-shadow .15s; }
+.card:hover { background: var(--tint); }
+.card:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--halo); }
+.icon { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 12px; background: light-dark(#fff, var(--bg)); box-shadow: inset 0 0 0 1px var(--line); color: var(--violet); }
+.text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.text b { font-size: 15px; font-weight: 600; }
+.text small { color: var(--muted); font-size: 13px; line-height: 1.45; }
+.now { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.go { color: var(--muted); align-self: center; }
+.go svg { transform: rotate(-90deg); }
+
+.dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .12); }
+
+.also { margin-top: 10px; }
+.also h2 { margin: 0; font-size: 15px; }
+.links { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.link { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 12px; color: var(--ink); text-decoration: none; box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s; }
+.link:hover { background: var(--soft); }
+.link > svg { margin-top: 2px; color: var(--muted); flex: none; }
+.link b { display: block; font-weight: 500; font-size: 13.5px; }
+.link small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+
+.panel { max-width: 720px; padding: 18px 20px; border-radius: 16px; background: var(--soft); }
+.panel h2 { margin: 0; font-size: 15px; }
+.limit { max-width: 560px; }
+.amount { display: flex; align-items: center; gap: 8px; }
+.amount input { max-width: 140px; }
+.unit { color: var(--muted); font-size: 13px; }
+
+.server { display: flex; flex-direction: column; max-width: 860px; margin: 0; border-radius: 16px; background: var(--soft); }
+.server > div { display: grid; grid-template-columns: 190px minmax(0, 1fr) auto; align-items: start; gap: 14px; padding: 14px 18px; }
+.server > div + div { border-top: 1px solid var(--line); }
+.server dt { color: var(--muted); font-size: 13px; padding-top: 1px; }
+.server dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.server dd > small { display: block; margin-top: 3px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.env code { color: var(--muted); font-size: 12px; }
+.note { max-width: 760px; margin: 0; font-size: 13px; }
+
+@media (max-width: 560px) {
+  .server > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

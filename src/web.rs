@@ -1,5 +1,5 @@
 //! Routes, security headers and the built-in web app.
-use crate::{App, api::{self, apps}, sso, embed::{origin_allowed, public::{frame_policy, load, origin_of}}, error::AppError, mcp};
+use crate::{App, brand, api::{self, apps}, sso, embed::{origin_allowed, public::{frame_policy, load, origin_of}}, error::AppError, mcp};
 use axum::{Router, body::Body, extract::DefaultBodyLimit, extract::{Path, Request, State}, http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}};
 use rust_embed::RustEmbed;
@@ -28,6 +28,7 @@ pub fn router(app: App) -> Router {
         .nest("/api/upload/w", api::visitor_upload_routes().layer(middleware::from_fn(guard_api))
             .layer(DefaultBodyLimit::max(VISITOR_UPLOAD)).layer(RequestBodyLimitLayer::new(VISITOR_UPLOAD)))
         .route("/embed/{key}", get(widget_page))
+        .route("/brand/logo", get(brand::logo))
         // Company sign-in: the browser goes to the provider and comes back here.
         .route("/auth/sso", get(sso::start))
         .route(sso::CALLBACK, get(sso::callback))
@@ -114,6 +115,10 @@ async fn asset(method: Method, uri: Uri, headers: axum::http::HeaderMap) -> Resp
         "html" => "text/html; charset=utf-8", "js" => "text/javascript", "css" => "text/css", "svg" => "image/svg+xml",
         "woff2" => "font/woff2", "json" | "webmanifest" => "application/json", "png" => "image/png", _ => "application/octet-stream",
     };
+    // With a brand of its own, the page is made here rather than sent as built.
+    if name == "index.html" && let Some(html) = std::str::from_utf8(&file.data).ok().and_then(brand::page) {
+        return ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "no-cache")], html).into_response();
+    }
     let cache = if name.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
     // The build compresses each file ahead of time; the smallest one the browser accepts is sent as it is.
     let accepts = |e: &str| headers.get_all(header::ACCEPT_ENCODING).iter().filter_map(|v| v.to_str().ok())

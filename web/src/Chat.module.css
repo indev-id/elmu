@@ -174,7 +174,8 @@ dialog.sharebox { width: min(520px, calc(100vw - 24px)); }
 .sharehead :global(.grow) { min-width: 0; }
 .sharedchat { flex: 1; }
 .sharedchat .talk { padding-top: 24px; padding-bottom: 40px; }
-.sharefoot { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 16px; color: var(--muted); font-size: 12.5px; }
+.sharecopy { padding-bottom: 16px; text-align: center; }
+.sharefoot { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 16px 16px 4px; color: var(--muted); font-size: 12.5px; }
 @media (max-width: 640px) {
   .sharehead { gap: 10px; }
   .sharehead :global(.brand) { display: none; }

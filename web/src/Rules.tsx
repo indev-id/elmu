@@ -1,3 +1,4 @@
+import { NAME } from './brand'
 import { useRef, useState } from 'react'
 import { api, type Detect, type Rule } from './api'
 import { Button, Icon, Note, Switch, useAction } from './ui'
@@ -42,8 +43,8 @@ export function RulesEditor({ id, rules: saved, onSaved }: { id: string; rules: 
 
   return <section className="stack">
     <div className={css.rulesintro}>
-      <div><h2>Privacy rules</h2><p className="muted">Rules for this whole source. Elmu checks every result against them after it is fetched, before the AI or anyone else sees it.</p></div>
-      <ul className={css.legend2}><li><span className={`${css.pill} ${css.enforced}`}><Icon name="shield" size={12} />Enforced</span>Elmu hides the data itself</li><li><span className={`${css.pill} ${css.guidance}`}><Icon name="chat" size={12} />Guidance</span>The AI is told to follow it</li></ul>
+      <div><h2>Privacy rules</h2><p className="muted">Rules for this whole source. {NAME} checks every result against them after it is fetched, before the AI or anyone else sees it.</p></div>
+      <ul className={css.legend2}><li><span className={`${css.pill} ${css.enforced}`}><Icon name="shield" size={12} />Enforced</span>{NAME} hides the data itself</li><li><span className={`${css.pill} ${css.guidance}`}><Icon name="chat" size={12} />Guidance</span>The AI is told to follow it</li></ul>
     </div>
     {!rules.length && !adding && <div className={css.rulesempty}><Icon name="shield" size={20} /><div><b>No rules yet</b><small>Columns you masked are already hidden. Add a rule to catch private data anywhere in this source.</small></div></div>}
     <ol className="rules">{rules.map((r, i) => <RuleCard key={keys[i]} n={i + 1} rule={r} onChange={(x) => edit(i, x)} onRemove={() => { setRules(rules.filter((_, j) => j !== i), keys.filter((_, j) => j !== i)); setDone('') }} />)}</ol>

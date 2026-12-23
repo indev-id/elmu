@@ -1,7 +1,8 @@
+import { NAME } from './brand'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { api, type ChatRow, type Code, type Library, type User } from './api'
 import { stop, useStates } from './live'
-import { Brand, Button, Icon, Link, MAC, Menu, Note, Theme, go, type IconName } from './ui'
+import { Brand, Button, Copyright, Icon, Link, MAC, Menu, Note, Theme, go, useAction, type IconName } from './ui'
 import css from './Sidebar.module.css'
 
 type Props = { user: User; source?: Code; path: string; chat?: string; library?: Library; setLibrary: (l: Library) => void; reload: () => void; open: boolean; slim: boolean; onToggle: () => void; onSearch: () => void; signedOut: () => void }
@@ -9,21 +10,25 @@ type Props = { user: User; source?: Code; path: string; chat?: string; library?:
 /** Projects and chats on top, places below them, the account last. */
 export function Sidebar({ user, source, path, chat, library, setLibrary, reload, open, slim, onToggle, onSearch, signedOut }: Props) {
   const admin = user.role === 'admin'
-  const nav: [string, string, IconName][] = [['/sources', 'Data sources', 'db'], ...(admin ? [['/people', 'People and access', 'people'], ['/engine', 'AI engine', 'spark']] as [string, string, IconName][] : []),
+  const leave = useAction()
+  const nav: [string, string, IconName][] = [['/sources', 'Data sources', 'db'], ...(admin ? [['/reports', 'Reported answers', 'flag'], ['/people', 'People and access', 'people'], ['/engine', 'AI engine', 'spark'], ['/settings', 'Settings', 'gear']] as [string, string, IconName][] : []),
     ...(user.role !== 'viewer' ? [['/developers', 'Developers', 'code']] as [string, string, IconName][] : [])]
   const initials = user.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
   const toggle = slim ? 'Expand sidebar' : 'Collapse sidebar'
   return (
     <nav aria-label="Main" className={open ? 'open' : undefined}>
-      <div className={css.navtop}><Brand art="logo" label="Elmu" /><Brand art="mark" /><button type="button" className={css.fold} aria-label={toggle} title={toggle} onClick={onToggle}><Icon name="panel" size={17} /></button></div>
+      <div className={css.navtop}><Brand art="logo" label={NAME} /><Brand art="mark" /><button type="button" className={css.fold} aria-label={toggle} title={toggle} onClick={onToggle}><Icon name="panel" size={17} /></button></div>
       <Link to="/" className="newchat" title="New chat" aria-label="New chat" aria-current={path === '/' ? 'page' : undefined}><Icon name="plus" /><span className={css.label}>New chat</span></Link>
-      <div className="links"><button type="button" className="find" title="Search chats" aria-label="Search chats" onClick={onSearch}><Icon name="search" /><span className={css.label}>Search chats</span><kbd className={css.label}>{MAC ? '⌘' : 'Ctrl '}F</kbd></button></div>
+      <div className="links"><button type="button" className="find" title="Search chats" aria-label="Search chats" onClick={onSearch}><Icon name="search" /><span className={css.label}>Search chats</span><kbd className={css.label}>{MAC ? '⌘' : 'Ctrl '}F</kbd></button>
+        {user.role !== 'viewer' && <Link to="/saved" title="Saved questions" aria-label="Saved questions" aria-current={path === '/saved' ? 'page' : undefined}><Icon name="bookmark" /><span className={css.label}>Saved questions</span></Link>}</div>
       <Chats path={path} chat={chat} library={library} setLibrary={setLibrary} reload={reload} />
       <SharedWithMe />
-      <div className={`links ${css.foot}`}>{nav.map(([to, label, icon]) => <Link key={to} to={to} title={label} aria-label={label} aria-current={path.startsWith(to) ? 'page' : undefined}><Icon name={icon} /><span className={css.label}>{label}</span></Link>)}</div>
+      <div className={`links ${css.foot}`}>{nav.map(([to, label, icon]) => <Link key={to} to={to} title={label} aria-label={label} aria-current={path.startsWith(to) ? 'page' : undefined}><Icon name={icon} /><span className={css.label}>{label}</span>{to === '/reports' && !!library?.reports && <span className={css.badge} aria-label={`${library.reports} waiting`}>{library.reports}</span>}</Link>)}</div>
       <Menu className="full" button={<><span className={css.face} aria-hidden>{initials}</span><span className={`who ${css.label}`}><b>{user.name}</b><small>{user.email}</small></span><span className={`${css.cog} ${css.label}`}><Icon name="gear" /></span><span className="sr">Account and settings</span></>}>
-        <small>Signed in as {user.role}</small><Theme /><Button kind="text" onClick={() => go('/account')}><Icon name="user" />Your account</Button>
-        {source?.url && <a className="btn text" href={source.url} target="_blank" rel="noopener noreferrer"><Icon name="code" />Source code<small className={css.version}>{source.version}</small></a>}<Button kind="text" onClick={() => api('/logout', {}).finally(signedOut)}><Icon name="out" />Sign out</Button></Menu>
+        <small>Signed in as {user.role}</small><Theme /><Button kind="text" onClick={() => go('/account')}><Icon name="user" />Your account</Button>{admin && <Button kind="text" onClick={() => go('/settings')}><Icon name="gear" />Settings</Button>}
+        {source?.url && <a className="btn text" href={source.url} target="_blank" rel="noopener noreferrer"><Icon name="code" />Source code<small className={css.version}>{source.version}</small></a>}<Button kind="text" onClick={() => leave.run(async () => { await api('/logout', {}); signedOut() })}><Icon name="out" />Sign out</Button></Menu>
+      <Note>{leave.error && `You are still signed in. ${leave.error}`}</Note>
+      <Copyright className={css.label} />
     </nav>
   )
 }
@@ -69,7 +74,7 @@ function Chats({ path, chat, library, setLibrary, reload }: Pick<Props, 'path' |
     const next = [...rest.slice(0, at), { ...was, project_id: project }, ...rest.slice(at)]
     if (was.project_id === project && next.every((c, i) => c.id === chats[i]!.id)) return
     setProblem('')
-    setLibrary({ projects, chats: next })
+    setLibrary({ ...library, projects, chats: next })
     api(`/chats/${id}/move`, { before: before ?? null, project }).catch(failed)
   }
   const file = (id: string, project: string | null) => { if (project) fold(project, false); place(id, project, inside(project).find((c) => c.id !== id)?.id) }
@@ -90,7 +95,7 @@ function Chats({ path, chat, library, setLibrary, reload }: Pick<Props, 'path' |
   const copy = (id: string) => { setProblem(''); api<{ id: string }>(`/chats/${id}/copy`, {}).then((c) => { reload(); go(`/chat/${c.id}`) }, failed) }
   const remove = (id: string) => { setProblem(''); stop(id); api(`/chats/${id}`, undefined, 'DELETE').then(() => { reload(); if (id === chat) go('/') }, failed) }
   const create = (name: string) => { setNaming(undefined); setProblem(''); api('/projects', { name }).then(reload, failed) }
-  const rename = (id: string, name: string) => { setNaming(undefined); setProblem(''); setLibrary({ chats, projects: projects.map((p) => (p.id === id ? { ...p, name } : p)) }); api(`/projects/${id}`, { name }, 'PATCH').catch(failed) }
+  const rename = (id: string, name: string) => { setNaming(undefined); setProblem(''); setLibrary({ ...library, chats, projects: projects.map((p) => (p.id === id ? { ...p, name } : p)) }); api(`/projects/${id}`, { name }, 'PATCH').catch(failed) }
   /** Puts a project before another, or last. Shows the new order at once; a refusal brings the saved one back. */
   const order = (id: string, before?: string) => {
     if (id === before) return
@@ -99,7 +104,7 @@ function Chats({ path, chat, library, setLibrary, reload }: Pick<Props, 'path' |
     const next = [...rest.slice(0, at), projects.find((p) => p.id === id)!, ...rest.slice(at)]
     if (next.every((p, i) => p.id === projects[i]!.id)) return
     setProblem('')
-    setLibrary({ chats, projects: next })
+    setLibrary({ ...library, chats, projects: next })
     api(`/projects/${id}/move`, { before: before ?? null }).catch(failed)
   }
   const discard = (id: string) => { setProblem(''); api(`/projects/${id}`, undefined, 'DELETE').then(() => { reload(); if (path === `/project/${id}`) go('/') }, failed) }

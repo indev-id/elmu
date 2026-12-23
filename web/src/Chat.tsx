@@ -1,12 +1,14 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { NAME } from './brand'
+import { createContext, memo, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, count, type Project, type SourceRow, type User } from './api'
 import { Chart, words, type Cell, type ChartSpec } from './Chart'
 import { Composer, bytes, type Sent } from './Composer'
-import { attach, enqueue, forget, retitle, runOf, settled, start, stop, unqueue, useQueue, useRun } from './live'
+import { attach, bornAs, enqueue, forget, resend, retitle, runOf, settled, start, stop, unqueue, useQueue, useRun } from './live'
 import { Markdown } from './Markdown'
+import { AnswerMarks, type Marks } from './Marks'
 import { ShareDialog } from './Share'
 import { Typed } from './Typed'
-import { Backdrop, Brand, Button, ConfirmButton, Copy, Icon, Link, Note, Skeleton, go, type IconName } from './ui'
+import { Backdrop, Brand, Button, ConfirmButton, Icon, Link, Note, Skeleton, go, type IconName } from './ui'
 import { NiceTable, StatCards, workingOn, type StatsSpec, type TableSpec } from './Views'
 import css from './Chat.module.css'
 
@@ -18,7 +20,7 @@ type Web = { type: 'web'; id: string; search: boolean; what: string; found: { ti
 type Files = { type: 'files'; id: string; source: string; action: 'search' | 'read' | 'list'; what: string; found: string[]; count: number; running: boolean; error: string | null }
 export type Part = { type: 'text'; text: string } | Query | Web | Files | ({ type: 'chart'; query: string } & ChartSpec) | ({ type: 'stats' } & StatsSpec) | ({ type: 'table' } & TableSpec) | FilePart | Next
 type Next = { type: 'next'; questions: string[]; clarify?: boolean }
-export type Message = { role: 'user' | 'assistant'; parts: Part[]; error: string | null; kind?: string | null }
+export type Message = { role: 'user' | 'assistant'; parts: Part[]; error: string | null; kind?: string | null } & Marks
 const textOf = (m?: Message) => m?.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n') ?? ''
 const filesOf = (m?: Message) => (m?.parts.filter((p): p is FilePart => p.type === 'file') ?? []) as Sent[]
 
@@ -47,8 +49,8 @@ export function ChatPage({ id, project, user, onChange }: { id?: string; project
     let here = true
     const going = id ? runOf(id) : undefined
     setSaved([]); setProblem(''); setDraft(undefined); setLoading(false)
-    // An answer still being written is picked up where it is.
-    if (going?.busy) { setTitle(going.title); setOff(going.off); down(); return }
+    // An answer still being written is picked up where it is, and so is a question that never got through.
+    if (going?.busy || going?.unsent) { setTitle(going.title); setOff(going.off); down(); return }
     setTitle(''); setOff(new Set())
     if (!id) return
     forget(id)
@@ -67,6 +69,8 @@ export function ChatPage({ id, project, user, onChange }: { id?: string; project
     }, (e: Error) => { if (here) setProblem(e.message) }).finally(() => { if (here) setLoading(false) })
     return () => { here = false }
   }, [id, nonce])
+  // A new chat's first question that failed goes when the person leaves it.
+  useEffect(() => () => { if (draft && !runOf(draft)?.busy) forget(draft) }, [draft])
 
   // Keeps the newest words in view, until the person scrolls up to read.
   useEffect(() => {
@@ -91,23 +95,29 @@ export function ChatPage({ id, project, user, onChange }: { id?: string; project
     const chosen = (sources ?? []).filter((s) => !off.has(s.id)).map((s) => s.id)
     const now = id ?? draft
     if (busy && now) { enqueue(now, { text, files, sources: chosen, off, project: project?.id, onChange }); down('smooth'); return }
-    const key = start({ chat: id, project: project?.id, text, files, sources: chosen, off, title, before: messages, onChange })
+    const key = start({ chat: id, project: project?.id, text, files, sources: chosen, off, title, before: run?.unsent?.before ?? messages, onChange, as: draft })
     if (!id) setDraft(key)
     down('smooth')
   }
   const halt = () => { const key = id ?? draft; if (key) stop(key) }
   // Answers the last question again, in place of the answer that did not finish.
   const retry = (i: number) => {
-    if (!id || busy) return
+    if (busy) return
     setProblem('')
-    start({ chat: id, text: '', files: [], sources: (sources ?? []).filter((s) => !off.has(s.id)).map((s) => s.id), off, title, before: messages.slice(0, i), onChange, again: true })
+    const chosen = (sources ?? []).filter((s) => !off.has(s.id)).map((s) => s.id)
+    const now = id ?? draft
+    if (now && run?.unsent) { resend(now, { sources: chosen, off, onChange }); down('smooth'); return }
+    if (!id) return
+    start({ chat: id, text: '', files: [], sources: chosen, off, title, before: messages.slice(0, i), onChange, again: true })
     down('smooth')
   }
 
   if (user.role === 'viewer') return <main className="up"><div className="empty"><h1>Nothing here yet</h1><p className="muted">Viewers open reports that others share with them. To ask questions yourself, ask an admin to make you a member.</p></div></main>
   const rename = (t: string) => { if (id && t.trim() && t !== title) { setTitle(t); retitle(id, t); api(`/chats/${id}`, { title: t }, 'PATCH').then(onChange, (e: Error) => setProblem(e.message)) } }
   const remove = () => { halt(); api(`/chats/${id}`, undefined, 'DELETE').then(() => { onChange(); go('/') }, (e: Error) => setProblem(e.message)) }
-  const composer = <Composer key={id ?? 'new'} sources={sources} off={off} setOff={setOff} busy={busy} stopping={!!run?.stopping} follow={messages.length > 0} onAsk={ask} onStop={halt} />
+  // Stays the same when a new chat gets its id, so nothing typed meanwhile is lost.
+  const place = id ? bornAs(id) ?? id : draft ?? 'new'
+  const composer = <Composer key={place} sources={sources} off={off} setOff={setOff} busy={busy} stopping={!!run?.stopping} follow={messages.length > 0} onAsk={ask} onStop={halt} />
   const fresh = !loading && messages.length === 0 && !problem
   return <main className="chat">
     {fresh && !id && <Backdrop />}
@@ -117,11 +127,11 @@ export function ChatPage({ id, project, user, onChange }: { id?: string; project
     {sharing && id && <ShareDialog chat={id} me={user} onClose={() => setSharing(false)} />}
     <div className={css.talk} ref={talk}><RowsFrom.Provider value={id ? `/chats/${id}/results` : ''}>
       {loading ? <Skeleton kind="chat" /> : fresh ? <Welcome project={project} user={user} sources={sources} onAsk={ask} composer={composer} /> : messages.map((m, i) => m.role === 'user'
-        ? <Said key={i} m={m} />
-        : <Answer key={i} m={m} busy={busy && i === messages.length - 1} admin={user.role === 'admin'}
-          again={i === messages.length - 1 && !busy && id ? () => (m.kind === 'offline' ? setNonce((n) => n + 1) : retry(i)) : undefined}
+        ? <Said key={`${place}:${i}`} m={m} />
+        : <Answer key={`${place}:${i}`} m={m} busy={busy && i === messages.length - 1} admin={user.role === 'admin'}
+          again={i === messages.length - 1 && !busy && (id || run?.unsent) ? () => (m.kind === 'offline' ? setNonce((n) => n + 1) : retry(i)) : undefined}
           auto={i === messages.length - 1 && !!run && !run.busy && m.kind === 'busy' && !tried.has(`${id}:${i}`) ? () => { tried.add(`${id}:${i}`); retry(i) } : undefined}
-          onAsk={i === messages.length - 1 && !busy && waiting.length === 0 ? ask : undefined} />)}
+          onAsk={i === messages.length - 1 && !busy && waiting.length === 0 ? ask : undefined} asked={id ? textOf(messages[i - 1]) : undefined} />)}
       {waiting.map((q, n) => <div key={q.id} className={`${css['said-wrap']} ${css.queued}`}>
         {q.text && <div className={css.said}><Markdown text={q.text} /></div>}
         {!q.text && q.files.length > 0 && <div className={css.said}><p>{q.files.length === 1 ? q.files[0]!.name : `${q.files.length} files`}</p></div>}
@@ -131,13 +141,13 @@ export function ChatPage({ id, project, user, onChange }: { id?: string; project
       <Note>{problem}</Note>
       <div ref={end} className="end" />
     </RowsFrom.Provider></div>
-    {sources && sources.length > 0 && !fresh && <div className={css.dock}>{composer}<p>Elmu shows how it got each answer, so check anything that matters.</p></div>}
+    {sources && sources.length > 0 && !fresh && <div className={css.dock}>{composer}<p>{NAME} shows how it got each answer, so check anything that matters.</p></div>}
   </main>
 }
 
 function Welcome({ project, user, sources, onAsk, composer }: { project?: Project; composer: ReactNode; user: User; sources?: SourceRow[]; onAsk: (t: string) => void }) {
   if (!sources) return <Skeleton kind="welcome" />
-  if (!sources.length) return <div className="empty"><Brand art="mark" size={34} /><h1>Nothing to ask about yet</h1><p className="muted">{user.role === 'admin' ? 'Add a source and Elmu can start answering.' : 'Ask an admin to give you access to a source.'}</p>{user.role === 'admin' && <Link to="/sources/new" className="btn primary">Add a source</Link>}</div>
+  if (!sources.length) return <div className="empty"><Brand art="mark" size={34} /><h1>Nothing to ask about yet</h1><p className="muted">{user.role === 'admin' ? `Add a source and ${NAME} can start answering.` : 'Ask an admin to give you access to a source.'}</p>{user.role === 'admin' && <Link to="/sources/new" className="btn primary">Add a source</Link>}</div>
   const ideas = sources.some((s) => s.name === 'Sample coffee company')
     ? ['How did revenue change month by month this year?', 'Which products bring in the most money?', 'Which cities do our customers come from?']
     : ['What can you tell me about this data?', 'What changed most over the last few months?', 'Which groups are the largest?']
@@ -175,7 +185,7 @@ function useAllRows(q: Query) {
 const totalOf = (q: Query) => q.total ?? q.rows.length
 
 /** The person's question: what they attached, then their words, formatted as they wrote them. */
-function Said({ m, files: base = '/api/files' }: { m: Message; files?: string }) {
+const Said = memo(function Said({ m, files: base = '/api/files' }: { m: Message; files?: string }) {
   const files = filesOf(m)
   const text = textOf(m)
   return <div className={css['said-wrap']}>
@@ -184,12 +194,14 @@ function Said({ m, files: base = '/api/files' }: { m: Message; files?: string })
       : <li key={f.id} className={css.doc}><span className={css.ficon}><Icon name="file" size={18} /></span><span className={css.fmeta}><b>{f.name}</b><small>{(f.name.split('.').pop() ?? 'file').toUpperCase().slice(0, 5)} · {bytes(f.size)}</small></span></li>)}</ul>}
     {text && <div className={css.said}><Markdown text={text} /></div>}
   </div>
-}
+})
 
 /** Answers that were tried again by themselves once, so a second failure waits for the person. */
 const tried = new Set<string>()
 
-function Answer({ m, busy, again, auto, admin, onAsk }: { m: Message; busy: boolean; again?: () => void; auto?: () => void; admin?: boolean; onAsk?: (t: string) => void }) {
+/** Drawn again only when something in it changed, so a long chat stays quick while a new answer arrives.
+ *  `asked` is the question, given only in the person's own chat, where the answer can be saved or reported. */
+const Answer = memo(function Answer({ m, busy, again, auto, admin, onAsk, asked }: { m: Message; busy: boolean; asked?: string; again?: () => void; auto?: () => void; admin?: boolean; onAsk?: (t: string) => void }) {
   const queries = m.parts.filter((p): p is Query => p?.type === 'query')
   const shown = new Set(m.parts.map((p) => (p?.type === 'chart' || p?.type === 'stats' || p?.type === 'table' ? p.query : '')))
   const last = m.parts.at(-1)
@@ -210,9 +222,9 @@ function Answer({ m, busy, again, auto, admin, onAsk }: { m: Message; busy: bool
     {busy && !flowing && <Working parts={m.parts} />}
     {m.error && <Trouble m={m} again={again} auto={auto} admin={admin} />}
     {!busy && next && onAsk && !m.error && <Suggested next={next} onAsk={onAsk} />}
-    {!busy && words && !m.error && <div><Copy text={words} label="Copy" /></div>}
+    {!busy && words && !m.error && <AnswerMarks key={m.id} m={asked === undefined ? {} : m} words={words} asked={asked ?? ''} />}
   </article>
-}
+})
 
 /** True while `sig` changed within the last `ms`. */
 function useFresh(sig: string, ms: number) {
@@ -226,16 +238,15 @@ function useFresh(sig: string, ms: number) {
   return fresh
 }
 
-/** Text that arrives in bursts, let out at an even pace so it reads as it is written. It speeds up when it falls
- *  behind, and finishes what it has even after the answer is done. */
+/** What to say for each kind of trouble, and what its button does. */
 const TROUBLE: Record<string, { icon: IconName; title: string; say?: string; act: string }> = {
   stopped: { icon: 'stop', title: 'You stopped this answer', say: 'Nothing after this point was looked up.', act: 'Answer it again' },
-  busy: { icon: 'clock', title: 'The AI is busy right now', say: 'Elmu tried a few times without luck. This usually passes within a minute.', act: 'Try again' },
+  busy: { icon: 'clock', title: 'The AI is busy right now', say: `${NAME} tried a few times without luck. This usually passes within a minute.`, act: 'Try again' },
   setup: { icon: 'spark', title: 'The AI model is not working', act: 'Try again' },
   limit: { icon: 'search', title: 'This question was too big for one answer', say: 'Try a shorter period, or ask about one part at a time.', act: 'Try again' },
   refused: { icon: 'shield', title: 'The AI did not answer this', say: 'Try asking it another way.', act: 'Try again' },
-  interrupted: { icon: 'refresh', title: 'This answer was cut off', say: 'Elmu restarted before it was finished.', act: 'Try again' },
-  offline: { icon: 'globe', title: 'Lost the connection to Elmu', say: 'Check your connection. Elmu keeps working on the answer meanwhile, so open this chat again in a moment to see it.', act: 'Check again' },
+  interrupted: { icon: 'refresh', title: 'This answer was cut off', say: `${NAME} restarted before it was finished.`, act: 'Try again' },
+  offline: { icon: 'globe', title: `Lost the connection to ${NAME}`, say: `Check your connection. ${NAME} keeps working on the answer meanwhile, so open this chat again in a moment to see it.`, act: 'Check again' },
   other: { icon: 'x', title: 'Something went wrong', act: 'Try again' },
 }
 
@@ -277,7 +288,7 @@ function Suggested({ next, onAsk }: { next: Next; onAsk: (t: string) => void }) 
 function Step({ q }: { q: Query }) {
   return <details className={`step ${q.error ? css.failed : ''}`}><summary><span className="dot">{q.running ? <span className="dots"><i /><i /><i /></span> : <Icon name={q.error ? 'x' : 'check'} size={13} />}</span>
     <b>{q.purpose || 'Looked something up'}</b><small>{q.running ? `Reading ${q.source}` : q.error ? 'Did not work' : `${q.source}, ${q.truncated ? 'first ' : ''}${count(totalOf(q), 'result')}`}</small>
-    {q.cached && <small className={css.reused} title="The same lookup ran in the last few minutes, so Elmu used that result instead of asking the database again.">Reused from a few minutes ago</small>}</summary>
+    {q.cached && <small className={css.reused} title={`The same lookup ran in the last few minutes, so ${NAME} used that result instead of asking the database again.`}>Reused from a few minutes ago</small>}</summary>
     {!q.running && <Result q={q} />}</details>
 }
 
@@ -345,7 +356,7 @@ function Grid({ q, onAll }: { q: Query; onAll: () => Promise<unknown> }) {
   return <><div className="scroll" tabIndex={0} role="region" aria-label="Result"><table><thead><tr>{q.columns.map((c, i) => <th key={i} scope="col" className={num[i] ? 'num' : undefined} title={c}>{words(c)}</th>)}</tr></thead>
     <tbody>{rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className={num[j] ? 'num' : undefined}><Value v={v} /></td>)}</tr>)}</tbody></table></div>
     {total > 20 && !all && <div><Button kind="text" onClick={() => onAll().then(() => setAll(true))}>Show all {total}</Button></div>}
-    {q.truncated && <small>Elmu stopped reading after {count(total, 'result')}.</small>}</>
+    {q.truncated && <small>{NAME} stopped reading after {count(total, 'result')}.</small>}</>
 }
 const Masked = () => <span className="masked"><Icon name="lock" size={13} />masked</span>
 /** A privacy rule may hide part of a text, such as an email inside a sentence; each hidden part shows as its own chip. */

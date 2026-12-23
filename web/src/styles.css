@@ -26,6 +26,14 @@ a { color: var(--violet); }
 button, input, select { font: inherit; color: inherit; }
 img, svg { display: block; flex: none; }
 .brand { display: block; flex: none; } .brand svg { height: 100%; width: auto; }
+/* A brand set under Settings: a picture or a letter tile, with the name beside it. */
+.brand.own { display: inline-flex; align-items: center; gap: 9px; min-width: 0; max-width: 100%; }
+.brand.own img { height: 100%; width: auto; max-width: 190px; object-fit: contain; }
+.brand.own b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; letter-spacing: -.015em; color: var(--ink); }
+.brand.own.pulsing { animation: breathe 1.3s ease-in-out infinite; }
+@keyframes breathe { 50% { transform: scale(.86); opacity: .55; } }
+.copyright { font-size: 12px; color: var(--muted); } .copyright a { color: inherit; text-decoration: none; } .copyright a:hover { text-decoration: underline; }
+.shell nav .copyright { padding: 0 9px 2px; text-align: center; }
 .mono, pre { font-family: var(--code); font-size: 12.5px; }
 /* Code to copy: always dark, in light and dark mode alike. */
 .codebox { display: flex; align-items: flex-start; gap: 6px; padding: 4px 4px 4px 16px; border-radius: 12px; background: light-dark(#1a1426, #0c0a11); color: #ece7f6; box-shadow: inset 0 0 0 1px light-dark(transparent, rgb(255 255 255 / .08)); color-scheme: dark; }
@@ -50,6 +58,11 @@ img, svg { display: block; flex: none; }
 .btn.primary { background: var(--fill); color: #fff; } .btn.primary:hover:not(:disabled) { background: var(--fill-on); }
 .btn.plain { background: var(--tint); color: var(--ink); } .btn.plain:hover:not(:disabled) { background: var(--line); }
 .btn.danger { background: #b01350; color: #fff; }
+/* Company sign-in, as providers ask their buttons to look: light, with their logo. */
+.btn.sso { gap: 10px; background: light-dark(#fff, var(--bg)); color: var(--ink); box-shadow: inset 0 0 0 1px var(--edge); font-weight: 500; }
+.btn.sso:hover:not(:disabled) { background: var(--soft); }
+.ssologo { display: inline-grid; place-items: center; flex: none; }
+.ssologo svg { width: 100%; height: 100%; display: block; }
 .btn.text { color: var(--muted); padding: 0 10px; } .btn.text:hover:not(:disabled) { background: var(--tint); color: var(--ink); }
 .btn.small { min-height: 28px; padding: 0 8px; font-size: 12.5px; border-radius: 7px; }
 .dots { display: inline-flex; gap: 3px; }
@@ -92,6 +105,9 @@ select { appearance: none; padding-right: 30px; background: var(--bg) url("data:
   position: absolute; inset: 0 0 auto; height: min(56vh, 460px); overflow: hidden; pointer-events: none; mask-image: linear-gradient(#000 20%, transparent); animation: fade .8s ease-out; }
 .art svg { width: 100%; height: 100%; }
 
+/* With a colour of its own, the backdrop is drawn in shades of it. */
+[data-accent='on'] .art:not([data-accent='off'] *) { --w0: light-dark(color-mix(in oklab, var(--accent) 14%, #fff), color-mix(in oklab, var(--accent-lit) 16%, #0d0b12)); --w1: light-dark(color-mix(in oklab, var(--accent) 20%, #fff), color-mix(in oklab, var(--accent-lit) 13%, #0d0b12)); --w2: light-dark(color-mix(in oklab, var(--accent) 30%, #fff), color-mix(in oklab, var(--accent-lit) 10%, #0d0b12)); --w3: light-dark(color-mix(in oklab, var(--accent) 9%, #fff), color-mix(in oklab, var(--accent-lit) 18%, #0d0b12)); --w4: light-dark(color-mix(in oklab, var(--accent) 38%, #fff), color-mix(in oklab, var(--accent-lit) 34%, #0d0b12)); --w5: light-dark(color-mix(in oklab, var(--accent) 62%, #fff), color-mix(in oklab, var(--accent-lit) 62%, #0d0b12)); --w6: light-dark(color-mix(in oklab, var(--accent) 12%, #fff), color-mix(in oklab, var(--accent-lit) 14%, #0d0b12)); --w7: light-dark(color-mix(in oklab, var(--accent) 44%, #fff), color-mix(in oklab, var(--accent-lit) 36%, #0d0b12)); --w8: light-dark(color-mix(in oklab, var(--accent) 72%, #fff), color-mix(in oklab, var(--accent-lit) 58%, #0d0b12)); --w9: light-dark(color-mix(in oklab, var(--accent) 16%, #fff), color-mix(in oklab, var(--accent-lit) 14%, #0d0b12)); --w10: light-dark(color-mix(in oklab, var(--accent) 46%, #fff), color-mix(in oklab, var(--accent-lit) 30%, #0d0b12)); --w11: light-dark(color-mix(in oklab, var(--accent) 80%, #fff), color-mix(in oklab, var(--accent-lit) 52%, #0d0b12)); }
+
 /* Sign-in and setup: the form on a plain page, the brand's backdrop beside it. */
 .column { width: min(380px, 100%); margin: auto; padding: 24px 0 8vh; display: flex; flex-direction: column; gap: 36px; }
 .column > .brand { height: 26px; align-self: flex-start; }
@@ -119,6 +135,7 @@ select { appearance: none; padding-right: 30px; background: var(--bg) url("data:
 /* The sidebar is a sheet of glass, so something soft always sits behind it. */
 .shell { --nav: 264px; position: relative; isolation: isolate; min-height: 100vh; display: grid; grid-template-columns: var(--nav) minmax(0, 1fr); transition: grid-template-columns .2s ease-out; }
 .shell::before { content: ''; position: fixed; z-index: -1; inset: 0 auto 0 0; width: 268px; pointer-events: none; mask: linear-gradient(90deg, #000 70%, transparent) 0 0 / calc(var(--nav) + 4px) 100% no-repeat; transition: mask-size .2s ease-out; background: radial-gradient(300px 340px at 10% 0, light-dark(#ffdcc8, #4a2030), transparent), radial-gradient(320px 380px at 50% 42%, light-dark(#fbe0ee, #301338), transparent), radial-gradient(340px 380px at 0 100%, light-dark(#ded1fa, #2d1a5c), transparent); }
+:root[data-accent] .shell::before { background: radial-gradient(300px 340px at 10% 0, light-dark(color-mix(in oklab, var(--accent) 20%, #fff), color-mix(in oklab, var(--accent-lit) 24%, #0d0b12)), transparent), radial-gradient(320px 380px at 50% 42%, light-dark(color-mix(in oklab, var(--accent) 10%, #fff), color-mix(in oklab, var(--accent-lit) 14%, #0d0b12)), transparent), radial-gradient(340px 380px at 0 100%, light-dark(color-mix(in oklab, var(--accent) 26%, #fff), color-mix(in oklab, var(--accent-lit) 28%, #0d0b12)), transparent); }
 .shell nav { position: sticky; z-index: 4; top: 12px; height: calc(100vh - 24px); margin: 12px 0 12px 12px; padding: 16px 8px 8px; border-radius: 20px; background: light-dark(rgb(255 255 255 / .58), rgb(24 19 33 / .58)); backdrop-filter: blur(22px) saturate(1.5); box-shadow: inset 0 0 0 1px light-dark(rgb(255 255 255 / .75), rgb(255 255 255 / .07)), 0 10px 34px -16px light-dark(rgb(24 1 97 / .3), rgb(0 0 0 / .8)); display: flex; flex-direction: column; gap: 10px; } .bar .brand { height: 22px; } .bar .brand { padding: 0 8px; }
 .links { display: flex; flex-direction: column; gap: 1px; }
 .links a, .find { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 32px; padding: 0 9px; border-radius: 10px; color: var(--ink); font-size: 13.5px; text-decoration: none; transition: background-color .16s; } .links a svg, .find svg { color: var(--muted); }
@@ -154,7 +171,6 @@ section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .logo { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; background: light-dark(#fff, rgb(255 255 255 / .07)); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); } .logo svg { width: 18px; height: 18px; margin: 0; color: inherit; }
 .engines { display: flex; flex-direction: column; gap: 8px; } .engine { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--soft); transition: background-color .16s; } .engine.on { background: var(--tint); } .engine.on .tabs { background: var(--veil); }
 .engine .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; } .who { flex: 1 1 180px; min-width: 0; } .who b, .who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .does { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 168px; } .does .chip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; border-radius: 8px; background: var(--veil-on); }
-.edit { padding-top: 12px; border-top: 1px solid var(--line); }
 .rows > li.off .grow { opacity: .6; }
 .line { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 0; line-height: 1.4; }
 .line .field { flex: 0 0 108px; } .line .field select { min-height: 32px; border-color: transparent; } .line .field select:hover { border-color: var(--edge); } .line .tick { flex: 1 1 180px; }
@@ -173,7 +189,7 @@ section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .dot { width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--good); color: var(--good-ink); } .warn .dot { background: var(--warn); color: var(--warn-ink); } .fail .dot { background: var(--bad); color: var(--bad-ink); }
 details summary { cursor: pointer; font-weight: 500; color: var(--violet); min-height: 26px; }
 pre { margin: 10px 0; padding: 12px 14px; background: var(--soft); border-radius: 10px; line-height: 1.6; overflow-x: auto; }
-.links-made { padding: 14px; border-radius: 12px; background: var(--soft); } .links-made li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding-top: 6px; overflow-wrap: anywhere; }
+
 .scroll { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; padding: 6px 18px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; } th:last-child, td:last-child { padding-right: 0; }
@@ -196,7 +212,7 @@ th { font-weight: 500; font-size: 12.5px; color: var(--muted); } tbody tr:last-c
 .step summary::-webkit-details-marker { display: none; } .step summary:hover { background: var(--soft); } .step summary b { color: var(--ink); font-weight: 500; }
 .step summary::after { content: ''; width: 5px; height: 5px; margin: -3px 2px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .16s; } .step[open] summary::after { transform: translateY(3px) rotate(225deg); }
 .step > .stack { margin-top: 6px; padding: 14px 16px; border-radius: 14px; background: var(--soft); } .step .dot { margin: 0; background: none; color: var(--good-ink); }
-.answer pre, .step pre { margin: 0; padding: 0; background: none; white-space: pre-wrap; overflow-wrap: anywhere; } .fine { padding-top: 7px; text-align: center; font-size: 12px; color: var(--muted); }
+.answer pre, .step pre { margin: 0; padding: 0; background: none; white-space: pre-wrap; overflow-wrap: anywhere; } 
 .send { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border: 0; border-radius: 10px; background: var(--fill); color: #fff; cursor: pointer; transition: background-color .16s, transform .16s, opacity .16s; } .send:hover { background: var(--fill-on); } .send:active { transform: scale(.95); } .send:disabled { background: var(--tint); color: var(--muted); cursor: default; }
 .ideas { display: flex; flex-wrap: wrap; gap: 6px; } .ideas button { min-height: 30px; padding: 4px 11px; border: 0; border-radius: 9px; background: var(--soft); color: var(--muted); font-size: 13px; text-align: left; cursor: pointer; transition: background-color .16s, color .16s; } .ideas button:hover { background: var(--tint); color: var(--ink); }
 
@@ -275,8 +291,7 @@ dialog.confirm[open] { animation: up .18s ease-out; } dialog.confirm::backdrop {
 .logo.plainicon { color: var(--violet); }
 
 /* Source description. */
-.addabout { margin-top: 6px; }
-.editsrc { display: flex; flex-direction: column; gap: 8px; max-width: 560px; } .editsrc input:not([type='checkbox']) { font-size: 18px; font-weight: 600; } .editsrc textarea { padding: 8px 11px; resize: vertical; line-height: 1.5; }
+
 .btn.small { min-height: 30px; padding: 0 12px; font-size: 13px; }
 
 /* Privacy rules. */

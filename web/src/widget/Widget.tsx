@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Chart, type Cell, type ChartSpec } from '../Chart'
 import { Typed } from '../Typed'
-import { Brand, Icon } from '../ui'
+import { ElmuArt as Brand, Icon } from '../ui'
 import { NiceTable, StatCards, type StatsSpec, type TableSpec } from '../Views'
 import './widget.css'
 

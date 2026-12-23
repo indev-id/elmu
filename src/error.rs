@@ -15,6 +15,10 @@ impl AppError {
         tracing::error!("{e}");
         Self(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong on the server. The log has the details.".into())
     }
+    /// For a row that must be the only one of its kind: says `taken` when someone else added it first.
+    pub fn unique(e: sqlx::Error, taken: impl Into<String>) -> Self {
+        if e.as_database_error().is_some_and(|d| d.is_unique_violation()) { Self::bad(taken) } else { e.into() }
+    }
 }
 
 impl From<sqlx::Error> for AppError {

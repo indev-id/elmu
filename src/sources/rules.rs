@@ -131,7 +131,13 @@ impl Applied {
     /// itself, so no alias, expression or count can reach the real values.
     pub fn mask_tables(&self, tables: &mut [super::Table]) {
         if self.names.is_empty() { return; }
-        for c in tables.iter_mut().flat_map(|t| t.columns.iter_mut()) { if self.hides(&c.name) { c.masked = true; } }
+        for c in tables.iter_mut().flat_map(|t| t.columns.iter_mut()) {
+            // A document's field is written with its path, and a record's fields are named inside its type. A record can
+            // only be masked whole, and so is one whose type was too long to keep.
+            let inside = || c.name.rsplit('.').next().is_some_and(|n| self.hides(n))
+                || (c.kind.contains("STRUCT") && (c.kind.ends_with('…') || c.kind.split(|x: char| !x.is_alphanumeric() && x != '_').any(|w| !w.is_empty() && self.hides(w))));
+            if self.hides(&c.name) || inside() { c.masked = true; }
+        }
     }
     /// Text with every value the rules hide replaced, such as a document before it is stored.
     pub fn mask_text(&self, s: &str) -> String { self.text(s).unwrap_or_else(|| s.to_string()) }

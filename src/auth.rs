@@ -100,27 +100,53 @@ pub fn check_password(p: &str) -> Result<()> {
     Ok(())
 }
 
-/// After a run of failures, an account accepts one try every ten seconds. It is never
-/// locked outright, so a stranger cannot shut the owner out.
+/// After a run of failures, a key accepts one try every ten seconds. It is never locked outright. Signing in
+/// counts tries by account and address together, so a stranger elsewhere cannot use up the owner's.
 #[derive(Default)]
-pub struct Throttle(Mutex<HashMap<String, (u32, Instant)>>);
+pub struct Throttle(Mutex<Tries>);
+#[derive(Default)]
+struct Tries { by_key: HashMap<String, (u32, Instant)>, tidy_at: usize }
+impl Tries {
+    /// Forgets old keys, but only once there are twice as many as last time, so a flood of new keys stays cheap.
+    fn tidy(&mut self, now: Instant) {
+        if self.by_key.len() < self.tidy_at.max(1024) { return; }
+        self.by_key.retain(|_, (_, at)| now - *at < Throttle::FORGET);
+        self.tidy_at = self.by_key.len() * 2;
+    }
+}
 impl Throttle {
     const FREE: u32 = 8;
     const WAIT: Duration = Duration::from_secs(10);
     const FORGET: Duration = Duration::from_secs(900);
+    const SPELL: Duration = Duration::from_secs(600);
     /// Counts the try up front, so parallel guesses cannot slip through together.
     pub fn attempt(&self, key: &str) -> Result<()> {
-        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        m.retain(|_, (_, at)| now - *at < Self::FORGET);
-        let (n, at) = m.entry(key.into()).or_insert((0, now));
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.tidy(now);
+        let (n, at) = m.by_key.entry(key.into()).or_insert((0, now));
+        if now - *at >= Self::FORGET { *n = 0; }
         if *n >= Self::FREE && now - *at < Self::WAIT {
             return Err(AppError(StatusCode::TOO_MANY_REQUESTS, "Too many tries. Wait ten seconds and try again.".into()));
         }
         (*n, *at) = (*n + 1, now);
         Ok(())
     }
-    pub fn clear(&self, key: &str) { self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(key); }
+    /// At most `most` tries in ten minutes, however many addresses they come from.
+    pub fn within(&self, key: &str, most: u32) -> Result<()> {
+        let now = Instant::now();
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.tidy(now);
+        let (n, since) = m.by_key.entry(key.into()).or_insert((0, now));
+        if now - *since >= Self::SPELL { (*n, *since) = (0, now); }
+        if *n >= most { return Err(AppError(StatusCode::TOO_MANY_REQUESTS, "Too many tries. Wait ten minutes and try again.".into())); }
+        *n += 1;
+        Ok(())
+    }
+    /// Forgets the tries of a key, and of every `key|…` under it.
+    pub fn clear(&self, key: &str) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).by_key.retain(|k, _| k.strip_prefix(key).is_none_or(|rest| !rest.is_empty() && !rest.starts_with('|')));
+    }
 }
 
 #[cfg(test)]
@@ -134,6 +160,18 @@ mod tests {
         assert!(t.attempt("b").is_ok());
         t.clear("a");
         assert!(t.attempt("a").is_ok());
+    }
+    #[test]
+    fn a_stranger_does_not_use_up_the_owners_tries() {
+        let t = Throttle::default();
+        for _ in 0..20 { let _ = t.attempt("boss@a.co|1.1.1.1"); }
+        assert!(t.attempt("boss@a.co|1.1.1.1").is_err() && t.attempt("boss@a.co|2.2.2.2").is_ok());
+        for _ in 0..5 { t.within("boss@a.co|*", 5).unwrap(); }
+        assert!(t.within("boss@a.co|*", 5).is_err());
+        t.attempt("boss@a.com|1.1.1.1").unwrap();
+        t.clear("boss@a.co");
+        assert!(t.within("boss@a.co|*", 5).is_ok() && t.attempt("boss@a.co|1.1.1.1").is_ok());
+        assert!(t.0.lock().unwrap().by_key.contains_key("boss@a.com|1.1.1.1"), "another person's stay");
     }
     #[test]
     fn emails() {
