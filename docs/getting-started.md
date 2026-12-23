@@ -17,7 +17,7 @@ Settings go before `sh`, for example `| ELMU_PORT=8080 sh`:
 | Setting | What it does | Default |
 | --- | --- | --- |
 | `ELMU_DIR` | Where Elmu's files go. Its data stays in Docker volumes | `~/elmu` |
-| `ELMU_VERSION` | A release, such as `v0.1.0` | the latest |
+| `ELMU_VERSION` | A release, such as `v0.2.0` | the latest |
 | `ELMU_PORT` | The port on this machine | `3568` |
 | `ELMU_DEMO=1` | Also starts the [demo shop](#try-it-with-the-demo-shop) | off |
 

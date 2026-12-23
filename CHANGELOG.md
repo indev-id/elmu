@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **SQL Server and BigQuery** as sources.
 - **Company sign-in** with Google, Microsoft Entra ID, Okta or any OpenID Connect service.

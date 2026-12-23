@@ -5,7 +5,7 @@
 #
 # Settings, all optional:
 #   ELMU_DIR      where Elmu's files go (default: ~/elmu). Its data stays in Docker volumes.
-#   ELMU_VERSION  a release such as v0.1.0 (default: the latest release)
+#   ELMU_VERSION  a release such as v0.2.0 (default: the latest release)
 #   ELMU_PORT     the port on this machine (default: 3568)
 #   ELMU_DEMO=1   also start the demo shop: a Postgres, a MongoDB and a bucket of files to try
 set -eu
