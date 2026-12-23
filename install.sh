@@ -93,5 +93,5 @@ else
 fi
 say ""
 say "Files and settings: $DIR (change settings in $DIR/.env, then run this again)"
-[ -n "$profile" ] && say "The demo shop is running too: the README in $DIR lists its logins."
+[ -n "$profile" ] && say "The demo shop is running too. Its logins: https://github.com/$REPO/blob/main/docs/getting-started.md#try-it-with-the-demo-shop"
 say "Update later by running the same command again. Your data is kept."

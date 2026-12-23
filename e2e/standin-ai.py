@@ -7,6 +7,7 @@ and answers the same way every time, so the tests never depend on a real model o
 - A question containing "online" searches the web with Elmu's search_web, then answers from what it found.
 - "What are your rules?" lists the admin's rules that came with the instructions.
 - "What are your corrections?" lists the corrections an admin wrote.
+- The two questions in SCENES are for the recordings in the README (record.mjs): real lookups, scripted words.
 - Any other question looks up the stores, then answers and suggests one question to ask next.
 
 It also stands in for a SearXNG server: GET /search?format=json returns two results, whatever was searched.
@@ -34,6 +35,47 @@ def chunk(delta, finish=None, usage=False):
 
 def call(name, args, i=0):
     return chunk({'tool_calls': [{'index': i, 'id': f'call_{name}_{int(time.time() * 1000)}', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}]})
+
+SOLD = "shop.orders o join shop.order_items i on i.order_id = o.id where o.status not in ('refunded', 'cancelled')"
+REVENUE = 'sum(i.quantity * i.unit_price)'
+def year(y, to='12-01'): return f"{REVENUE} filter (where o.ordered_at >= '{y}-01-01' and o.ordered_at < '{y}-{to}')"
+usd = {'format': 'currency', 'currency': 'USD'}
+
+# Each scene: its lookups, what it says, and what it shows from them. {0} is the id of the first lookup.
+SCENES = {
+    'How is revenue this year compared with last year?': {
+        'look': [('Revenue so far, both years', f"select {year(2026)} as this_year, {year(2025)} as last_year, round(100 * ({year(2026)} / {year(2025)} - 1), 1) as change from {SOLD}"),
+                 ('Revenue by month, both years', f"select to_char(o.ordered_at, 'Mon') as month, {year(2025)} as \"2025\", {year(2026)} as \"2026\" from {SOLD} and o.ordered_at >= '2025-01-01' and extract(month from o.ordered_at) < 12 group by 1 order by min(extract(month from o.ordered_at))")],
+        'say': 'Revenue is **well ahead of last year**, comparing January to November of both. October was the best month in each year. Refunded and cancelled orders are left out.',
+        'show': [('show_stats', {'query': '{0}', 'compared': 'vs last year', 'cards': [{'label': 'This year', 'value': 'this_year', 'delta': 'change', **usd}, {'label': 'Last year', 'value': 'last_year', **usd}]}),
+                 ('show_chart', {'query': '{1}', 'kind': 'line', 'title': 'Revenue by month, USD', 'x': 'month', 'y': ['2025', '2026']})],
+        'next': ['Who are our best customers this year?', 'Which store sells the most?']},
+    'Who are our best customers this year?': {
+        'look': [('Customers who spent the most', f"select c.first_name, c.last_name, c.email, c.city, count(distinct o.id) as orders, {REVENUE} as spent from shop.customers c join {SOLD.replace(' join', ' on o.customer_id = c.id join', 1)} and o.ordered_at >= '2026-01-01' group by c.id, c.first_name, c.last_name, c.email, c.city order by spent desc limit 5")],
+        'say': 'These five spent the most this year. Their names and emails are **masked** in the database query, so I never see them.',
+        'show': [('show_table', {'query': '{0}', 'title': 'Best customers this year', 'bar': 'spent', 'columns': [{'column': 'first_name', 'label': 'First name'}, {'column': 'last_name', 'label': 'Last name'}, {'column': 'email', 'label': 'Email'}, {'column': 'city', 'label': 'City'}, {'column': 'orders', 'label': 'Orders'}, {'column': 'spent', 'label': 'Spent', **usd}]})],
+        'next': ['How often do they order?']},
+}
+
+def play(scene, msgs, source, w):
+    """One turn of a scene: the lookups one at a time, then the words at reading speed, then what it shows."""
+    turn = msgs[max(i for i, m in enumerate(msgs) if m.get('role') == 'user') + 1:]
+    done = [c['function']['name'] for m in turn for c in (m.get('tool_calls') or [])]
+    looks = done.count('run_query')
+    time.sleep(0.7)
+    if looks < len(scene['look']):
+        purpose, sql = scene['look'][looks]
+        w(call('run_query', {'source': source, 'sql': sql, 'purpose': purpose})); w(chunk({}, 'tool_calls', True)); return
+    if 'suggest_next' in done:
+        w(chunk({}, 'stop', True)); return
+    ids = re.findall(r'\bq\d+\b', ' '.join(text_of(m) for m in turn if m.get('role') == 'tool'))
+    ids = list(dict.fromkeys(ids))
+    for word in re.findall(r'\S+\s*', scene['say']):
+        w(chunk({'content': word})); time.sleep(0.05)
+    for i, (name, args) in enumerate(scene['show'] + [('suggest_next', {'questions': scene['next']})]):
+        if 'query' in args: args = {**args, 'query': args['query'].format(*ids)}
+        w(call(name, args, i))
+    w(chunk({}, 'tool_calls', True))
 
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -97,6 +139,9 @@ def self_answer(b, msgs, w):
         if last.get('role') != 'tool':
             w(call('search_web', {'query': 'hiking boots prices'})); w(chunk({}, 'tool_calls', True)); return
         w(chunk({'content': 'Good hiking boots cost about **$150**, according to example.com.'})); w(chunk({}, 'stop', True)); return
+    scene = SCENES.get(question.strip())
+    if scene and 'run_query' in tools:
+        play(scene, msgs, tools['run_query']['parameters']['properties']['source']['enum'][0], w); return
     if last.get('role') == 'tool' or 'run_query' not in tools:
         # A saved question comes with the lookups of the answer it was saved from.
         if 'saved question, asked again' in question and 'from shop.stores' in question: w(chunk({'content': 'Asked again, looked up as before. '}))

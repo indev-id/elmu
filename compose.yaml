@@ -41,6 +41,13 @@ services:
       ELMU_SECRET_KEY: ${ELMU_SECRET_KEY:-}
       # Set to 1 behind a reverse proxy, so limits count each visitor and not the proxy.
       ELMU_TRUST_PROXY: ${ELMU_TRUST_PROXY:-}
+      # Where the limits under Settings start. An admin can change each of them there instead.
+      ELMU_KEEP_ACTIVITY_DAYS: ${ELMU_KEEP_ACTIVITY_DAYS:-}
+      ELMU_KEEP_USAGE_DAYS: ${ELMU_KEEP_USAGE_DAYS:-}
+      ELMU_FILES_MAX_GB: ${ELMU_FILES_MAX_GB:-}
+      ELMU_FILES_QUERY_SECONDS: ${ELMU_FILES_QUERY_SECONDS:-}
+      ELMU_FILES_MEMORY: ${ELMU_FILES_MEMORY:-}
+      ELMU_BIGQUERY_MAX_GB: ${ELMU_BIGQUERY_MAX_GB:-}
     volumes: ["data:/data", "secrets:/secrets:ro"]
     networks: [internal, default]
     extra_hosts: ["host.docker.internal:host-gateway"]
