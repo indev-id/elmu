@@ -12,6 +12,7 @@
   the person out everywhere.
 - Stricter checks on database queries, sign-in and uploaded files. Updating is recommended.
 - The limits on history, files and BigQuery can also be set in `.env`.
+- The Docker image is also on Docker Hub, as `indevid/elmu`.
 - Documentation of its own, in [docs](docs/getting-started.md).
 
 ## 0.1.0

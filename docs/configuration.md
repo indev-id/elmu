@@ -12,7 +12,7 @@ what must be known before it starts. Every line is optional. After a change, run
 | `ELMU_BIND` | The address Elmu listens on. `0.0.0.0` opens it to the network | `127.0.0.1` |
 | `ELMU_PORT` | The port on this machine | `3568` |
 | `ELMU_SECRET_KEY` | The key that encrypts stored passwords and API keys: 32 bytes in base64, from `openssl rand -base64 32` | made on first start, in the `data` volume |
-| `ELMU_IMAGE` | The image to run. The installer sets it | `ghcr.io/indev-id/elmu:latest` |
+| `ELMU_IMAGE` | The image to run. The installer sets it. Releases after 0.1.0 are also on Docker Hub, as `indevid/elmu` | `ghcr.io/indev-id/elmu:latest` |
 
 > [!WARNING]
 > Choose `ELMU_SECRET_KEY` before the first start. If it changes later, Elmu can no longer read the

@@ -7,6 +7,7 @@
 <p>
   <a href="https://github.com/indev-id/elmu/releases"><img src="https://img.shields.io/github/v/release/indev-id/elmu?label=release" alt="Latest release"></a>
   <a href="https://github.com/indev-id/elmu/pkgs/container/elmu"><img src="https://img.shields.io/badge/image-ghcr.io-2496ed?logo=docker&logoColor=white" alt="Docker image on ghcr.io"></a>
+  <a href="https://hub.docker.com/r/indevid/elmu"><img src="https://img.shields.io/badge/docker_hub-indevid%2Felmu-2496ed?logo=docker&logoColor=white" alt="Docker image on Docker Hub"></a>
   <img src="https://img.shields.io/badge/server-Rust-b7410e?logo=rust&logoColor=white" alt="Written in Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue" alt="License: AGPL-3.0-only"></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-brightgreen" alt="Contributions welcome"></a>
